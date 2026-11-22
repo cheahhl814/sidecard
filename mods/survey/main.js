@@ -1,0 +1,302 @@
+// Survey: a form pane an agent fires from the shell (`survey ask spec.json`). Props: { spec: "/abs/spec.json" }.
+// Spec: { title, description?, fields | pages:[{title, fields}], actions?, live? }. Answers -> <spec>.result.json { action, cancelled, data }.
+// Field kinds are listed in KINDS; every field may carry `showIf: {id, equals | in | not}` and `required`. See ~/.claude/skills/survey/SKILL.md.
+import { View, div, image } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, CalendarState, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
+import { theme, props, readTextFile, writeTextFile, run, checking } from "herdr";
+
+export const KINDS = ["choice", "multi", "dropdown", "image_choice", "text", "textarea", "number", "checkbox", "rating", "scale", "slider", "date", "time", "datetime", "ranking", "grid", "info", "section", "image", "chart", "progress"];
+const DISPLAY = new Set(["info", "section", "image", "chart", "progress"]);
+const WITH_OPTIONS = new Set(["choice", "multi", "dropdown", "image_choice", "ranking"]);
+const ACTIONS = [{ id: "submit", label: "Submit", primary: true }, { id: "cancel", label: "Cancel" }];
+const PALETTE = ["#5b7bf0", "#6fcf97", "#e5c07b", "#e06c75", "#c678dd", "#56b6c2"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const pad = (n) => String(n).padStart(2, "0");
+
+export const allFields = (s) => (s.pages ? s.pages.flatMap((p) => p.fields ?? []) : s.fields ?? []);
+// Returns an error string, or null. The survey script repeats these rules.
+export const validate = (s) => {
+  if (!s || typeof s !== "object" || !(Array.isArray(s.fields) || Array.isArray(s.pages))) return "spec needs fields or pages";
+  if (s.pages && s.pages.some((p) => !Array.isArray(p.fields))) return "every page needs a fields array";
+  const ids = new Set();
+  for (const f of allFields(s)) {
+    if (!f.id || ids.has(f.id)) return `field id missing or duplicate: ${f.id}`;
+    ids.add(f.id);
+    if (!KINDS.includes(f.kind)) return `field ${f.id}: unknown kind ${f.kind}`;
+    if (WITH_OPTIONS.has(f.kind) && !(f.options?.length)) return `field ${f.id}: options required`;
+    if (f.kind === "grid" && !(f.rows?.length && f.cols?.length)) return `field ${f.id}: rows and cols required`;
+    if (f.kind === "chart" && !(f.data?.length)) return `field ${f.id}: data required ([{label,value}])`;
+    if (f.kind === "image" && !f.src) return `field ${f.id}: src required`;
+  }
+  return null;
+};
+export const matches = (c, v) => c.equals !== undefined ? JSON.stringify(v) === JSON.stringify(c.equals) : c.in ? [].concat(v ?? []).some((x) => c.in.includes(x)) : c.not !== undefined ? JSON.stringify(v) !== JSON.stringify(c.not) : true;
+export const isEmpty = (f, v) => v == null || v === "" || (Array.isArray(v) && !v.length) || (f.kind === "rating" && !v)
+  || (f.kind === "grid" && f.rows.some((r) => !v?.[r])) || (f.kind === "datetime" && !(v && v.includes(" ")));
+
+const FIXTURE = { title: "Check", pages: [{ title: "P1", fields: [
+  { id: "a", kind: "choice", label: "A", options: [{ label: "x", recommended: true }], other: true },
+  { id: "dd", kind: "dropdown", label: "D", options: ["p", "q"] }, { id: "ic", kind: "image_choice", label: "I", options: [{ label: "i", image: "x.png" }] },
+  { id: "n", kind: "number", label: "N", min: 0, max: 5 }, { id: "r", kind: "rating", label: "R", default: 3 }, { id: "sc", kind: "scale", label: "S", minLabel: "lo", maxLabel: "hi" },
+  { id: "sl", kind: "slider", label: "Sl", min: 0, max: 10, default: 4 }, { id: "d", kind: "datetime", label: "D" }, { id: "t", kind: "time", label: "T" },
+  { id: "rk", kind: "ranking", label: "Rk", options: ["a", "b"] }, { id: "g", kind: "grid", label: "G", rows: ["r1"], cols: ["c1", "c2"] }] },
+  { title: "P2", fields: [{ id: "ch", kind: "chart", label: "C", type: "bar", data: [{ label: "a", value: 3 }, { label: "b", value: 5 }] },
+    { id: "ch2", kind: "chart", label: "C2", type: "hbar", data: [{ label: "a", value: 3 }] }, { id: "ch3", kind: "chart", label: "C3", type: "stack", data: [{ label: "a", value: 3 }, { label: "b", value: 1 }] },
+    { id: "im", kind: "image", label: "Im", src: "x.png" }, { id: "se", kind: "section", label: "Sec" }, { id: "pr", kind: "progress", label: "P", value: 0.5 },
+    { id: "m", kind: "multi", label: "M", options: ["a"], showIf: { id: "a", equals: "x" } }, { id: "ta", kind: "textarea", label: "T" }, { id: "ck", kind: "checkbox", label: "C" }] }] };
+
+export default class Survey extends View {
+  init(p, cx) {
+    this.path = p?.spec ?? props()?.spec; this.spec = null; this.err = ""; this.done = null; this.raw = null; this.page = 0; this.dd = null;
+    this.pick = {}; this.other = {}; this.text = {}; this.val = {}; this.cal = {}; this.sl = {}; this.tm = {};
+    if (checking()) { this.spec = { ...FIXTURE, pages: [{ title: "All", fields: allFields(FIXTURE) }, { title: "Two", fields: [] }] }; this.build(); return; }
+    this.load(cx);
+    cx.timer.every(1500, (cx) => { if (this.spec?.live && !this.done) this.load(cx); });
+  }
+
+  load(cx) {
+    cx.spawn(async (cx) => {
+      const raw = await readTextFile(this.path).catch(() => null);
+      if (raw === this.raw) return;
+      this.raw = raw;
+      try { const s = JSON.parse(raw ?? ""); this.err = validate(s) ?? ""; if (!this.err) { const first = !this.spec; this.spec = s; if (first) this.build(); } }
+      catch { this.err = "spec is missing or not valid JSON"; }
+      cx.notify();
+    });
+  }
+
+  // Inputs and defaults are made once; live reloads only change what display fields show.
+  build() {
+    const input = (f, area) => { const i = area ? TextareaState.new({ placeholder: f.placeholder ?? "" }) : InputState.new({ placeholder: f.placeholder ?? "" });
+      if (area) i.set_auto_grow(2, 8); if (f.default != null) i.set_value(String(f.default)); if (!area) i.on("change", (_e, cx) => cx.notify()); return i; };
+    for (const f of allFields(this.spec)) {
+      const opts = (f.options ?? []).map((o) => (typeof o === "string" ? { label: o } : o)); f.options = opts;
+      if (f.kind === "choice" || f.kind === "dropdown" || f.kind === "image_choice") this.pick[f.id] = new Set(f.default != null ? [f.default] : f.kind === "dropdown" ? [] : opts.filter((o) => o.recommended).slice(0, 1).map((o) => o.label));
+      if (f.kind === "multi") this.pick[f.id] = new Set([].concat(f.default ?? []));
+      if (["choice", "multi"].includes(f.kind) && f.other) { const i = InputState.new({ placeholder: "Other…" }); i.on("change", (_e, cx) => { if (f.kind === "choice" && i.value()) this.pick[f.id].clear(); cx.notify(); }); this.other[f.id] = i; }
+      if (f.kind === "text" || f.kind === "number") this.text[f.id] = input(f, false);
+      if (f.kind === "textarea") this.text[f.id] = input(f, true);
+      if (["checkbox", "rating", "scale"].includes(f.kind)) this.val[f.id] = f.default ?? (f.kind === "checkbox" ? false : null);
+      if (f.kind === "slider") { const s = SliderState.new({ min: f.min ?? 0, max: f.max ?? 100, step: f.step ?? 1, value: f.default ?? f.min ?? 0 }); s.on("change", (_v, cx) => cx.notify()); this.sl[f.id] = s; }
+      if (f.kind === "date" || f.kind === "datetime") { const c = CalendarState.new(); if (f.default) c.set_value(String(f.default).slice(0, 10)); this.cal[f.id] = c; }
+      if (f.kind === "time" || f.kind === "datetime") this.tm[f.id] = this.parseTime(f);
+      if (f.kind === "ranking") this.val[f.id] = opts.map((o) => o.label);
+      if (f.kind === "grid") this.val[f.id] = {};
+    }
+  }
+
+  // Time model per field: fmt "12"|"24", hh as displayed (1-12 or 0-23), mm 0-59, ap "AM"|"PM". Answer is always 24-hour "HH:MM".
+  parseTime(f) {
+    const fmt = String(f.format ?? "12") === "24" ? "24" : "12";
+    const m = /(\d{1,2}):(\d{2})\s*$/.exec(String(f.default ?? ""));
+    const tm = { fmt, hh: null, mm: null, ap: "AM" };
+    if (m) { const h = Number(m[1]); tm.mm = Number(m[2]); tm.ap = h >= 12 ? "PM" : "AM"; tm.hh = fmt === "24" ? h : h % 12 || 12; }
+    return tm;
+  }
+  h24(tm) { return tm.hh == null ? null : tm.fmt === "24" ? tm.hh : (tm.hh % 12) + (tm.ap === "PM" ? 12 : 0); }
+  timeStr(id) { const tm = this.tm[id], h = this.h24(tm); return h == null || tm.mm == null ? null : `${pad(h)}:${pad(tm.mm)}`; }
+  setFmt(tm, fmt) {
+    if (tm.fmt === fmt) return;
+    const h = this.h24(tm);
+    tm.fmt = fmt;
+    if (h != null) { tm.ap = h >= 12 ? "PM" : "AM"; tm.hh = fmt === "24" ? h : h % 12 || 12; }
+  }
+
+  one(f) {
+    const o = this.other[f.id]?.value().trim();
+    switch (f.kind) {
+      case "choice": return o || [...this.pick[f.id]][0] || null;
+      case "dropdown": case "image_choice": return [...this.pick[f.id]][0] ?? null;
+      case "multi": return [...this.pick[f.id], ...(o ? [o] : [])];
+      case "text": case "textarea": return this.text[f.id].value();
+      case "number": { const v = this.text[f.id].value().trim(); return v === "" || Number.isNaN(Number(v)) ? null : Number(v); }
+      case "slider": return this.sl[f.id].value();
+      case "date": return this.cal[f.id].value() ?? null;
+      case "time": return this.timeStr(f.id);
+      case "datetime": { const d = this.cal[f.id].value(), tt = this.timeStr(f.id); return d && tt ? `${d} ${tt}` : d ?? null; }
+      default: return this.val[f.id];
+    }
+  }
+  shown(f, vals) { return !f.showIf || matches(f.showIf, vals[f.showIf.id]); }
+  collect() {
+    const vals = {};
+    for (const f of allFields(this.spec)) if (!DISPLAY.has(f.kind)) vals[f.id] = this.one(f);
+    const data = {};
+    for (const f of allFields(this.spec)) if (!DISPLAY.has(f.kind) && this.shown(f, vals)) data[f.id] = vals[f.id];
+    return data;
+  }
+
+  problems(data) {
+    const out = [];
+    for (const f of allFields(this.spec)) {
+      if (!(f.id in data)) continue;
+      const v = data[f.id], name = f.label ?? f.id;
+      if (f.required && isEmpty(f, v)) out.push({ f, msg: `Required: ${name}` });
+      else if (f.kind === "number") { const raw = this.text[f.id].value().trim(); if (raw !== "" && v === null) out.push({ f, msg: `${name}: not a number` }); else if (v !== null && ((f.min != null && v < f.min) || (f.max != null && v > f.max))) out.push({ f, msg: `${name}: must be ${f.min ?? "…"} to ${f.max ?? "…"}` }); }
+    }
+    return out;
+  }
+
+  finish(action, cx) {
+    const cancelled = action === "cancel";
+    let data, bad;
+    try { data = this.collect(); bad = cancelled ? [] : this.problems(data); } catch (e) { this.err = `Internal error: ${e?.message ?? e}`; cx.notify(); return; }
+    if (bad.length) {
+      this.err = bad.map((b) => b.msg).join(" · ");
+      if (this.spec.pages) { const pi = this.spec.pages.findIndex((p) => p.fields.includes(bad[0].f)); if (pi >= 0) this.page = pi; }
+      cx.notify(); return;
+    }
+    this.err = ""; this.done = "Sending…"; cx.notify();
+    cx.spawn(async (cx) => {
+      try { await writeTextFile(`${this.path}.result.json`, JSON.stringify({ action, cancelled, data }, null, 2) + "\n", null); this.done = "Sent"; }
+      catch (e) { this.done = null; this.err = `Could not write the answer: ${e?.message ?? e}`; cx.notify(); return; }
+      cx.notify();
+      await cx.sleep(600);
+      run("pane.close");
+    });
+  }
+
+  render(cx) {
+    const t = theme();
+    const s = this.spec;
+    const vals = s ? Object.fromEntries(allFields(s).filter((f) => !DISPLAY.has(f.kind)).map((f) => [f.id, this.one(f)])) : {};
+    const set = (id, v) => (_e, cx) => { this.val[id] = v; cx.notify(); };
+    const btn = (id, label, on, primary) => div().id(id).px(12).py(5).rounded(6).border_1().border_color(primary ? t.accent : t.border).text_size(12)
+      .cursor_pointer().hover((x) => x.bg(t.hover)).on_click(on).child(label);
+    const chip = (id, label, on, click, w) => div().id(id).px(8).py(3).rounded(5).border_1().border_color(on ? t.accent : t.border).bg(on ? t.accent : t.background)
+      .text_color(on ? t.background : t.foreground).text_size(11.5).cursor_pointer().when(Boolean(w), (x) => x.w(w).text_center()).on_click(click).child(label);
+    const dot = (on, multi) => div().flex_none().w(14).h(14).rounded(multi ? 3 : 7).border_2().border_color(on ? t.accent : t.dim).bg(on ? t.accent : t.background);
+    const box = (st, Cmp) => Cmp.new(st).px(8).py(5).rounded(6).border_1().border_color(t.border).text_size(12).text_color(t.foreground);
+    const sub = (txt) => div().text_size(11).text_color(t.dim).child(txt);
+
+    const calendar = (f) => {
+      const c = this.cal[f.id], grid = c.month_days()[0], sel = c.value();
+      const first = grid[0][0], start = new Date(`${first}T00:00:00Z`).getUTCDay();
+      return v_flex().gap(4).p(8).rounded(8).border_1().border_color(t.border).w(266)
+        .child(h_flex().items_center().child(chip(`${f.id}-pm`, "‹", false, (_e, cx) => { c.prev_month(); cx.notify(); }))
+          .child(div().flex_1().text_center().text_size(12).font_semibold().child(`${MONTHS[c.month() - 1]} ${c.year()}`))
+          .child(chip(`${f.id}-nm`, "›", false, (_e, cx) => { c.next_month(); cx.notify(); })))
+        .child(h_flex().children([0, 1, 2, 3, 4, 5, 6].map((i) => div().w(34).text_center().text_size(10).text_color(t.dim).child(DAYS[(start + i) % 7]))))
+        .children(grid.map((week) => h_flex().children(week.map((day) => {
+          const inMonth = Number(day.slice(5, 7)) === c.month(), on = day === sel;
+          return div().id(`${f.id}-${day}`).w(34).h(28).rounded(5).flex().items_center().justify_center().text_size(11.5).cursor_pointer()
+            .bg(on ? t.accent : t.background).text_color(on ? t.background : inMonth ? t.foreground : t.dim).hover((x) => x.bg(on ? t.accent : t.hover))
+            .border_1().border_color(day === c.today() && !on ? t.accent : on ? t.accent : t.background)
+            .on_click((_e, cx) => { c.set_value(day); cx.notify(); }).child(String(Number(day.slice(8))));
+        }))));
+    };
+    // A drop-down: a trigger showing `cur`, and a scrolling list under it while open. `items`: [{ value, label }].
+    const menu = (key, cur, items, pick, w, cols) => { const open = this.dd === key;
+      return v_flex().gap(3).w(w).flex_none()
+        .child(div().id(key).px(10).py(6).rounded(6).border_1().border_color(open ? t.accent : t.border).cursor_pointer().text_size(12)
+          .on_click((_e, cx) => { this.dd = open ? null : key; cx.notify(); }).child(`${cur}  ▾`))
+        .when(open && Boolean(cols), (x) => x.child(h_flex().id(`${key}-g`).flex_wrap().w(cols * 34 + 8).p(3).gap(2).rounded(6).border_1().border_color(t.border).bg(t.background)
+          .children(items.map((it, i) => { const on = it.label === cur; return div().id(`${key}-${i}`).w(32).h(26).rounded(4).flex().items_center().justify_center().text_size(12).cursor_pointer()
+            .bg(on ? t.accent : t.background).text_color(on ? t.background : t.foreground).hover((y) => y.bg(on ? t.accent : t.hover))
+            .on_click((_e, cx) => { pick(it.value); this.dd = null; cx.notify(); }).child(it.label); }))))
+        .when(open && !cols, (x) => x.child(v_flex().id(`${key}-l`).max_h(190).overflow_y_scrollbar().rounded(6).border_1().border_color(t.border).bg(t.background)
+          .children(items.map((it, i) => div().id(`${key}-${i}`).px(10).py(4).text_size(12).cursor_pointer().hover((y) => y.bg(t.hover))
+            .on_click((_e, cx) => { pick(it.value); this.dd = null; cx.notify(); }).child(it.label)))));
+    };
+    const timePicker = (f) => { const tm = this.tm[f.id], k = (x) => `${f.id}-${x}`, step = f.minuteStep ?? 1;
+      const hours = tm.fmt === "24" ? Array.from({ length: 24 }, (_, i) => i) : Array.from({ length: 12 }, (_, i) => i + 1);
+      const mins = Array.from({ length: Math.ceil(60 / step) }, (_, i) => i * step);
+      const str = this.timeStr(f.id);
+      return v_flex().gap(4)
+        .child(h_flex().gap(8).items_start()
+          .child(menu(k("fmt"), tm.fmt === "12" ? "12-hour" : "24-hour", [{ value: "12", label: "12-hour" }, { value: "24", label: "24-hour" }], (v) => this.setFmt(tm, v), 104))
+          .child(menu(k("hh"), tm.hh == null ? "Hour" : pad(tm.hh), hours.map((h) => ({ value: h, label: pad(h) })), (v) => { tm.hh = v; if (tm.mm == null) tm.mm = 0; }, 76, 6))
+          .child(div().pt(6).text_size(13).child(":"))
+          .child(menu(k("mm"), tm.mm == null ? "Min" : pad(tm.mm), mins.map((m) => ({ value: m, label: pad(m) })), (v) => { tm.mm = v; if (tm.hh == null) tm.hh = tm.fmt === "24" ? 0 : 12; }, 76, 10))
+          .when(tm.fmt === "12", (x) => x.child(menu(k("ap"), tm.ap, [{ value: "AM", label: "AM" }, { value: "PM", label: "PM" }], (v) => { tm.ap = v; }, 72))))
+        .child(sub(str ? `Answer: ${str} (24-hour)` : "No time chosen")); };
+
+    const chart = (f) => {
+      const data = f.data, max = Math.max(...data.map((d) => d.value), 1), total = data.reduce((a, d) => a + d.value, 0) || 1, col = (i, d) => d.color ?? PALETTE[i % PALETTE.length];
+      if (f.type === "hbar") return v_flex().gap(5).children(data.map((d, i) => h_flex().gap(8).items_center().child(div().w(90).flex_none().truncate().text_size(11).child(d.label))
+        .child(div().flex_1().min_w(0).h(14).rounded(3).bg(t.border).child(div().h(14).rounded(3).bg(col(i, d)).w(`${Math.round((d.value / max) * 100)}%`))).child(div().w(36).flex_none().text_size(11).text_color(t.dim).child(String(d.value)))));
+      if (f.type === "stack") return v_flex().gap(6).child(h_flex().h(16).rounded(4).overflow_hidden().children(data.map((d, i) => div().h(16).bg(col(i, d)).w(`${(d.value / total) * 100}%`))))
+        .child(h_flex().gap(10).flex_wrap().children(data.map((d, i) => h_flex().gap(4).items_center().child(div().w(10).h(10).rounded(2).bg(col(i, d))).child(div().text_size(11).child(`${d.label} ${Math.round((d.value / total) * 100)}%`)))));
+      return h_flex().gap(8).items_end().h(150).children(data.map((d, i) => v_flex().flex_1().min_w(0).gap(3).items_center().justify_end()
+        .child(div().text_size(10.5).text_color(t.dim).child(String(d.value))).child(div().w_full().rounded(3).bg(col(i, d)).h(Math.max(2, Math.round((d.value / max) * 100))))
+        .child(div().w_full().truncate().text_center().text_size(10.5).child(d.label))));
+    };
+
+    const field = (f) => {
+      const label = div().text_size(12).font_semibold().child(`${f.label ?? f.id}${f.required ? " *" : ""}`);
+      const head = [label, ...(f.hint ? [sub(f.hint)] : [])];
+      const wrap = (...kids) => v_flex().gap(5).children(head).children(kids);
+      switch (f.kind) {
+        case "section": return div().pt(6).text_size(15).font_semibold().child(f.label ?? "");
+        case "info": return v_flex().gap(2).child(label).child(div().text_size(12).whitespace_normal().text_color(t.muted).child(f.value ?? ""));
+        case "image": return wrap(image(f.src).w(f.width ?? 360).h(f.height ?? 200).rounded(6)).when(Boolean(f.caption), (x) => x.child(sub(f.caption)));
+        case "chart": return wrap(chart(f));
+        case "progress": { const pct = Math.max(0, Math.min(1, Number(f.value) || 0)); return wrap(div().h(6).rounded(3).bg(t.border).child(div().h(6).rounded(3).bg(t.accent).w(`${Math.round(pct * 100)}%`)))
+          .when(Boolean(f.text), (x) => x.child(sub(f.text))); }
+        case "checkbox": return h_flex().id(`f-${f.id}`).gap(8).items_center().cursor_pointer().on_click(set(f.id, !this.val[f.id])).child(dot(this.val[f.id], true)).child(label);
+        case "text": return wrap(box(this.text[f.id], Input));
+        case "number": return wrap(box(this.text[f.id], Input), ...(f.min != null || f.max != null ? [sub(`${f.min ?? "…"} to ${f.max ?? "…"}`)] : []));
+        case "textarea": return wrap(box(this.text[f.id], Textarea));
+        case "rating": { const max = f.max ?? 5, v = this.val[f.id] ?? 0;
+          return wrap(h_flex().gap(2).children(Array.from({ length: max }, (_, i) => div().id(`${f.id}-s${i}`).text_size(26).cursor_pointer().text_color(i < v ? "#e5c07b" : t.dim)
+            .on_click(set(f.id, v === i + 1 ? null : i + 1)).child(i < v ? "★" : "☆"))), ...(v ? [sub(`${v} / ${max}`)] : [])); }
+        case "scale": { const lo = f.min ?? 1, hi = f.max ?? 5, v = this.val[f.id];
+          return wrap(h_flex().gap(8).items_end().child(div().text_size(11).text_color(t.dim).max_w(90).child(f.minLabel ?? ""))
+            .children(Array.from({ length: hi - lo + 1 }, (_, i) => v_flex().id(`${f.id}-c${i}`).gap(3).items_center().cursor_pointer().on_click(set(f.id, v === lo + i ? null : lo + i))
+              .child(div().text_size(11).child(String(lo + i))).child(dot(v === lo + i, false))))
+            .child(div().text_size(11).text_color(t.dim).max_w(90).child(f.maxLabel ?? ""))); }
+        case "slider": { const st = this.sl[f.id];
+          return wrap(h_flex().gap(10).items_center().child(div().flex_1().min_w(0).child(Slider.new(st).child(SliderTrack.new(st).flex().items_center().h(24).w_full()
+            .child(SliderIndicator.new(st).relative().w_full().h(6).rounded(3).bg(t.border).range_style((fill) => fill.rounded(3).bg(t.accent)).child(SliderThumb.new(st).size(16).rounded(8).bg(t.accent).ml(-8))))))
+            .child(div().w(44).flex_none().text_right().text_size(12).child(String(st.value())))); }
+        case "date": return wrap(calendar(f), sub(this.cal[f.id].value() ? `Selected ${this.cal[f.id].value()}` : "No date chosen"));
+        case "time": return wrap(timePicker(f));
+        case "datetime": return wrap(calendar(f), timePicker(f));
+        case "ranking": { const order = this.val[f.id]; const mv = (i, d) => (_e, cx) => { const j = i + d; if (j < 0 || j >= order.length) return; [order[i], order[j]] = [order[j], order[i]]; cx.notify(); };
+          return wrap(...order.map((o, i) => h_flex().gap(8).items_center().px(10).py(5).rounded(7).border_1().border_color(t.border)
+            .child(div().w(18).text_size(11).text_color(t.dim).child(String(i + 1))).child(div().flex_1().min_w(0).text_size(12).child(o))
+            .child(chip(`${f.id}-u${i}`, "▲", false, mv(i, -1))).child(chip(`${f.id}-d${i}`, "▼", false, mv(i, 1))))); }
+        case "grid": { const g = this.val[f.id];
+          return wrap(h_flex().gap(0).child(div().flex_1().min_w(0)).children(f.cols.map((c) => div().w(70).flex_none().text_center().text_size(10.5).text_color(t.dim).child(c))),
+            ...f.rows.map((r, ri) => h_flex().items_center().py(3).child(div().flex_1().min_w(0).truncate().text_size(12).child(r))
+              .children(f.cols.map((c, ci) => div().id(`${f.id}-${ri}-${ci}`).w(70).flex_none().flex().justify_center().cursor_pointer().on_click((_e, cx) => { g[r] = c; cx.notify(); }).child(dot(g[r] === c, false)))))); }
+        case "image_choice": { const sel = this.pick[f.id];
+          return wrap(h_flex().gap(8).flex_wrap().children(f.options.map((o, i) => v_flex().id(`${f.id}-i${i}`).gap(4).p(6).rounded(8).border_2().border_color(sel.has(o.label) ? t.accent : t.border).cursor_pointer()
+            .on_click((_e, cx) => { sel.clear(); sel.add(o.label); cx.notify(); }).child(image(o.image).w(f.width ?? 150).h(f.height ?? 100).rounded(5)).child(div().text_size(12).text_center().child(o.label))))); }
+        case "dropdown": { const sel = this.pick[f.id], cur = [...sel][0], open = this.dd === f.id;
+          return wrap(div().id(`${f.id}-dd`).px(10).py(6).rounded(6).border_1().border_color(open ? t.accent : t.border).cursor_pointer().text_size(12)
+            .on_click((_e, cx) => { this.dd = open ? null : f.id; cx.notify(); }).child(`${cur ?? f.placeholder ?? "Select…"}   ▾`),
+            ...(open ? f.options.map((o, i) => div().id(`${f.id}-dd${i}`).px(10).py(5).rounded(5).text_size(12).cursor_pointer().hover((x) => x.bg(t.hover))
+              .on_click((_e, cx) => { sel.clear(); sel.add(o.label); this.dd = null; cx.notify(); }).child(o.label)) : [])); }
+        default: { const multi = f.kind === "multi", sel = this.pick[f.id];
+          return wrap(...f.options.map((o, i) => h_flex().id(`o-${f.id}-${i}`).gap(10).items_center().px(10).py(7).rounded(7).border_1()
+            .border_color(sel.has(o.label) ? t.accent : t.border).cursor_pointer().hover((x) => x.bg(t.hover))
+            .on_click((_e, cx) => { if (multi) { sel.has(o.label) ? sel.delete(o.label) : sel.add(o.label); } else { sel.clear(); sel.add(o.label); this.other[f.id]?.set_value(""); } cx.notify(); })
+            .child(dot(sel.has(o.label), multi))
+            .child(v_flex().flex_1().min_w(0).child(div().text_size(12).child(o.label)).when(Boolean(o.description), (x) => x.child(div().text_size(10.5).text_color(t.dim).child(o.description))))
+            .when(Boolean(o.recommended), (x) => x.child(div().flex_none().text_size(10.5).text_color(t.accent).child("★ recommended")))),
+            ...(this.other[f.id] ? [box(this.other[f.id], Input)] : [])); }
+      }
+    };
+
+    const pages = s?.pages, pg = pages ? pages[Math.min(this.page, pages.length - 1)] : null;
+    const fields = s ? (pg ? pg.fields : s.fields).filter((f) => this.shown(f, vals)) : [];
+    const last = !pages || this.page >= pages.length - 1;
+    const acts = s ? (s.actions ?? (s.live && !allFields(s).some((f) => !DISPLAY.has(f.kind)) ? [] : ACTIONS)) : [];
+    return v_flex().id("survey").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
+      .child(h_flex().h(42).flex_none().px(14).items_center().border_b(1).border_color(t.border)
+        .child(div().flex_1().min_w(0).truncate().font_semibold().child(s?.title ?? "Survey"))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(this.done ?? (s?.live ? "live" : pages ? `${this.page + 1} / ${pages.length}` : ""))))
+      .when(Boolean(pages), (x) => x.child(h_flex().flex_none().gap(6).px(14).pt(8).flex_wrap().children(pages.map((p, i) => chip(`tab-${i}`, p.title ?? `Page ${i + 1}`, i === this.page, (_e, cx) => { this.page = i; this.dd = null; cx.notify(); })))))
+      .child(v_flex().id("sv-scroll").flex_1().min_h(0).overflow_y_scrollbar().p(14).gap(16)
+        .when(Boolean(s?.description) && (!pages || this.page === 0), (x) => x.child(div().text_size(12).whitespace_normal().text_color(t.muted).child(s.description)))
+        .when(!s && !this.err, (x) => x.child(div().text_color(t.dim).child("Loading…")))
+        .children(fields.map(field)))
+      .when(Boolean(this.err), (x) => x.child(div().flex_none().px(14).py(8).bg("#4a1f26").border_t(1).border_color("#e06c75").text_size(12).text_color("#ffb3bb").whitespace_normal().child(`⚠ ${this.err}`)))
+      .when((acts.length > 0 || !last) && !this.done, (x) => x.child(h_flex().flex_none().gap(8).p(12).border_t(1).border_color(t.border)
+        .when(this.page > 0, (y) => y.child(btn("back", "‹ Back", (_e, cx) => { this.page--; this.dd = null; cx.notify(); })))
+        .when(!last, (y) => y.child(btn("next", "Next ›", (_e, cx) => { this.page++; this.dd = null; cx.notify(); }, true)))
+        .children(acts.filter((a) => last || !a.primary).map((a) => btn(`act-${a.id}`, a.label, (_e, cx) => this.finish(a.id, cx), a.primary)))));
+  }
+}

@@ -1,0 +1,11 @@
+{"title":"Survey test run","description":"Fill in everything and press Submit. This exercises every field kind.","fields":[
+ {"id":"intro","kind":"info","label":"Info field","value":"Read-only text, e.g. a plan or diff summary shown beside the controls."},
+ {"id":"prog","kind":"progress","label":"Progress field","value":0.62,"text":"62% (static in this test)"},
+ {"id":"color","kind":"choice","label":"Choice (single pick)","required":true,"other":true,"hint":"Required. Try typing in Other to override the pick.",
+  "options":[{"label":"Blue","description":"Option with a description"},{"label":"Green","recommended":true,"description":"Marked recommended, preselected"},{"label":"Red"}]},
+ {"id":"tools","kind":"multi","label":"Multi (pick several)","other":true,"default":["Chat"],
+  "options":[{"label":"Chat"},{"label":"Forms","description":"Multi-field input"},{"label":"Live panels"}]},
+ {"id":"agree","kind":"checkbox","label":"Checkbox (default on)","default":true},
+ {"id":"name","kind":"text","label":"Text field","placeholder":"One line…","hint":"Single-line input"},
+ {"id":"notes","kind":"textarea","label":"Textarea","placeholder":"Several lines…","hint":"Auto-grows"}
+]}

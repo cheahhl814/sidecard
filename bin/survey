@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""survey ask SPEC.json [--timeout S]  open a form pane beside the focused pane; print the answers as JSON.
+survey show SPEC.json                  open a (live) panel and return; edit SPEC.json to update it.
+Exit: 0 answered, 2 bad spec, 3 timed out (pane stays open, answer lands in SPEC.json.result.json), 4 could not open."""
+import json, os, subprocess, sys, time
+
+import hashlib, shutil, urllib.request
+KINDS = {"choice", "multi", "dropdown", "image_choice", "text", "textarea", "number", "checkbox", "rating", "scale", "slider", "date", "time", "datetime",
+         "ranking", "grid", "info", "section", "image", "chart", "progress"}  # keep in sync with mods/survey/main.js
+WITH_OPTIONS = {"choice", "multi", "dropdown", "image_choice", "ranking"}
+ASSETS = os.path.expanduser("~/.config/herdr-app/data/survey")  # the mod loads images relative to ~/.config/herdr-app
+
+def bad(msg):
+    print(json.dumps({"error": msg})); sys.exit(2)
+
+def fields(spec):
+    return [f for p in spec["pages"] for f in p.get("fields", [])] if "pages" in spec else spec.get("fields", [])
+
+def check(spec):
+    if not isinstance(spec, dict) or not (isinstance(spec.get("fields"), list) or isinstance(spec.get("pages"), list)): bad("spec needs fields or pages")
+    if "pages" in spec and any(not isinstance(p.get("fields"), list) for p in spec["pages"]): bad("every page needs a fields array")
+    seen = set()
+    for f in fields(spec):
+        i = f.get("id"); k = f.get("kind")
+        if not i or i in seen: bad(f"field id missing or duplicate: {i}")
+        seen.add(i)
+        if k not in KINDS: bad(f"field {i}: unknown kind {k}; use one of {sorted(KINDS)}")
+        if k in WITH_OPTIONS and not f.get("options"): bad(f"field {i}: options required")
+        if k == "grid" and not (f.get("rows") and f.get("cols")): bad(f"field {i}: rows and cols required")
+        if k == "chart" and not f.get("data"): bad(f"field {i}: data required, [{{label, value}}]")
+        if k == "image" and not f.get("src"): bad(f"field {i}: src required")
+
+def asset(src):
+    """Copy a local file or download a URL into the mod's asset folder; return the app-relative path."""
+    if src.startswith("data/survey/"): return src
+    os.makedirs(ASSETS, exist_ok=True)
+    ext = os.path.splitext(src.split("?")[0])[1].lower() or ".png"
+    name = hashlib.sha1(src.encode()).hexdigest()[:16] + ext
+    dest = os.path.join(ASSETS, name)
+    try:
+        if src.startswith(("http://", "https://")):
+            with urllib.request.urlopen(src, timeout=15) as r, open(dest, "wb") as out: shutil.copyfileobj(r, out)
+        else: shutil.copyfile(os.path.expanduser(src), dest)
+    except Exception as e: bad(f"cannot load image {src}: {e}")
+    return "data/survey/" + name
+
+def localize(path, spec):
+    """Rewrite image sources the mod cannot read (absolute paths, URLs) to copies it can; saves the spec only if something changed."""
+    changed = False
+    for f in fields(spec):
+        if f.get("src"): n = asset(f["src"]); changed |= n != f["src"]; f["src"] = n
+        for o in f.get("options", []):
+            if isinstance(o, dict) and o.get("image"): n = asset(o["image"]); changed |= n != o["image"]; o["image"] = n
+    if changed: json.dump(spec, open(path, "w"), indent=1)
+
+def open_pane(path):
+    props = json.dumps({"spec": path})
+    r = subprocess.run(["herdr-app", "do", "pane.split", "--direction", "right", "--mod", "survey", "--props", props], capture_output=True, text=True)
+    if r.returncode: print(json.dumps({"error": "could not open pane", "detail": (r.stdout + r.stderr).strip()[-300:]})); sys.exit(4)
+
+def main(a):
+    if len(a) < 2 or a[0] not in ("ask", "show"): print(__doc__); sys.exit(2)
+    path = os.path.abspath(a[1]); timeout = float(a[a.index("--timeout") + 1]) if "--timeout" in a else 110
+    try: spec = json.load(open(path))
+    except Exception as e: bad(f"cannot read spec: {e}")
+    check(spec)
+    localize(path, spec)
+    result = path + ".result.json"
+    if os.path.exists(result): os.remove(result)
+    open_pane(path)
+    if a[0] == "show": print(json.dumps({"opened": path})); return
+    end = time.time() + timeout
+    while time.time() < end:
+        if os.path.exists(result):
+            time.sleep(0.1); print(open(result).read().strip()); return
+        time.sleep(0.3)
+    print(json.dumps({"timeout": True, "result_file": result})); sys.exit(3)
+
+main(sys.argv[1:])

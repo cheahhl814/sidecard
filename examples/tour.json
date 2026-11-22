@@ -1,0 +1,195 @@
+{
+ "title": "Survey feature tour",
+ "description": "Three tabs. Fill what you like, then Submit on the last tab.",
+ "pages": [
+  {
+   "title": "Basics",
+   "fields": [
+    {
+     "id": "h1",
+     "kind": "section",
+     "label": "Look and feel"
+    },
+    {
+     "id": "lang",
+     "kind": "dropdown",
+     "label": "Dropdown",
+     "options": [
+      "Python",
+      "TypeScript",
+      "Rust",
+      "Go"
+     ],
+     "placeholder": "Choose a language"
+    },
+    {
+     "id": "why",
+     "kind": "textarea",
+     "label": "Why? (appears only if you picked Dark)",
+     "showIf": {
+      "id": "theme",
+      "equals": "Dark"
+     }
+    }
+   ]
+  },
+  {
+   "title": "Ratings",
+   "fields": [
+    {
+     "id": "stars",
+     "kind": "rating",
+     "label": "Rating (stars)",
+     "required": true,
+     "max": 5
+    },
+    {
+     "id": "nps",
+     "kind": "scale",
+     "label": "Linear scale",
+     "min": 0,
+     "max": 10,
+     "minLabel": "Not likely",
+     "maxLabel": "Very likely"
+    },
+    {
+     "id": "vol",
+     "kind": "slider",
+     "label": "Slider",
+     "min": 0,
+     "max": 100,
+     "step": 5,
+     "default": 40
+    },
+    {
+     "id": "age",
+     "kind": "number",
+     "label": "Number (0 to 120)",
+     "min": 0,
+     "max": 120
+    },
+    {
+     "id": "matrix",
+     "kind": "grid",
+     "label": "Multiple-choice grid",
+     "rows": [
+      "Speed",
+      "Looks",
+      "Docs"
+     ],
+     "cols": [
+      "Poor",
+      "OK",
+      "Great"
+     ]
+    },
+    {
+     "id": "rank",
+     "kind": "ranking",
+     "label": "Ranking: order by importance",
+     "options": [
+      "Price",
+      "Quality",
+      "Support",
+      "Speed"
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Schedule & results",
+   "fields": [
+    {
+     "id": "when",
+     "kind": "datetime",
+     "label": "Date and time (calendar)",
+     "required": true
+    },
+    {
+     "id": "ends",
+     "kind": "date",
+     "label": "Date only"
+    },
+    {
+     "id": "at",
+     "kind": "time",
+     "label": "Time only"
+    },
+    {
+     "id": "c1",
+     "kind": "chart",
+     "type": "bar",
+     "label": "Chart: bar",
+     "data": [
+      {
+       "label": "Mon",
+       "value": 4
+      },
+      {
+       "label": "Tue",
+       "value": 7
+      },
+      {
+       "label": "Wed",
+       "value": 3
+      },
+      {
+       "label": "Thu",
+       "value": 9
+      },
+      {
+       "label": "Fri",
+       "value": 6
+      }
+     ]
+    },
+    {
+     "id": "c2",
+     "kind": "chart",
+     "type": "hbar",
+     "label": "Chart: horizontal bar",
+     "data": [
+      {
+       "label": "Passed",
+       "value": 58
+      },
+      {
+       "label": "Failed",
+       "value": 4
+      },
+      {
+       "label": "Skipped",
+       "value": 9
+      }
+     ]
+    },
+    {
+     "id": "c3",
+     "kind": "chart",
+     "type": "stack",
+     "label": "Chart: share",
+     "data": [
+      {
+       "label": "Docs",
+       "value": 30
+      },
+      {
+       "label": "Code",
+       "value": 55
+      },
+      {
+       "label": "Tests",
+       "value": 15
+      }
+     ]
+    },
+    {
+     "id": "fin",
+     "kind": "checkbox",
+     "label": "I filled this in on purpose",
+     "default": true
+    }
+   ]
+  }
+ ]
+}
