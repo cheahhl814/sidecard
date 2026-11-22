@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """survey ask SPEC.json [--timeout S]  open a form pane beside the focused pane; print the answers as JSON.
 survey show SPEC.json                  open a (live) panel and return; edit SPEC.json to update it.
-Exit: 0 answered, 2 bad spec, 3 timed out (pane stays open, answer lands in SPEC.json.result.json), 4 could not open."""
+Exit: 0 answered, 2 bad spec, 3 timed out (pane stays open; the JSON names result_file, in a private temp dir), 4 could not open."""
 import json, os, subprocess, sys, time
 
-import hashlib, shutil, urllib.request
+import hashlib, shutil, stat, tempfile, urllib.request
 KINDS = {"choice", "multi", "dropdown", "image_choice", "text", "textarea", "number", "checkbox", "rating", "scale", "slider", "date", "time", "datetime",
          "ranking", "grid", "info", "section", "image", "chart", "progress"}  # keep in sync with mods/survey/main.js
 WITH_OPTIONS = {"choice", "multi", "dropdown", "image_choice", "ranking"}
@@ -58,22 +58,34 @@ def open_pane(path):
     r = subprocess.run(["herdr-app", "do", "pane.split", "--direction", "right", "--mod", "survey", "--props", props], capture_output=True, text=True)
     if r.returncode: print(json.dumps({"error": "could not open pane", "detail": (r.stdout + r.stderr).strip()[-300:]})); sys.exit(4)
 
+def read_result(result):
+    """Read the answer only if it is a regular file we own (no symlinks, no other user's file); else None."""
+    try: fd = os.open(result, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError: return None
+    except OSError as e: bad(f"refusing to read result: {e}")
+    with os.fdopen(fd) as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid(): bad("refusing to read result: not a regular file owned by you")
+        return f.read().strip()
+
 def main(a):
     if len(a) < 2 or a[0] not in ("ask", "show"): print(__doc__); sys.exit(2)
     path = os.path.abspath(a[1]); timeout = float(a[a.index("--timeout") + 1]) if "--timeout" in a else 110
     try: spec = json.load(open(path))
     except Exception as e: bad(f"cannot read spec: {e}")
     check(spec)
-    localize(path, spec)
-    result = path + ".result.json"
-    if os.path.exists(result): os.remove(result)
-    open_pane(path)
-    if a[0] == "show": print(json.dumps({"opened": path})); return
+    if a[0] == "show":  # live panel: the agent keeps rewriting `path`, so the mod reads it directly; no answer is read back
+        localize(path, spec); open_pane(path); print(json.dumps({"opened": path})); return
+    # ask: a private 0700 directory per call, so nobody else can plant, swap or read the spec or the answer
+    work = tempfile.mkdtemp(prefix="survey-"); priv = os.path.join(work, "spec.json")
+    json.dump(spec, open(priv, "w"), indent=1); localize(priv, spec)
+    result = priv + ".result.json"
+    open_pane(priv)
     end = time.time() + timeout
     while time.time() < end:
-        if os.path.exists(result):
-            time.sleep(0.1); print(open(result).read().strip()); return
+        got = read_result(result)
+        if got is not None: print(got); shutil.rmtree(work, ignore_errors=True); return
         time.sleep(0.3)
     print(json.dumps({"timeout": True, "result_file": result})); sys.exit(3)
 
-main(sys.argv[1:])
+if __name__ == "__main__": main(sys.argv[1:])

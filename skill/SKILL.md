@@ -21,7 +21,7 @@ Only works inside Herdr. `survey` is on PATH; if the command is missing, fall ba
 ```
 Use `"pages":[{"title":"A","fields":[...]}, ...]` instead of `fields` for tabs (Back/Next, Submit on the last).
 Result: `{"action":"submit|cancel","cancelled":bool,"data":{<id>:value}}`. Cancelled -> do not proceed.
-Exit 3 = timed out; the pane stays open and the answer lands in `<spec>.result.json`; tell the person, read it later.
+Exit 3 = timed out; the pane stays open and the JSON gives `result_file` (a private temp path); tell the person, read it later.
 Exit 2 = bad spec (message says why); fix and retry.
 
 **Field kinds** (all take `id`, `label`, optional `hint`, `required`, `default`, `showIf:{id, equals|in|not}`):

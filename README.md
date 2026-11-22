@@ -18,9 +18,9 @@ Use it where the harness's own ask-user is too small: multi-field forms, dates a
 `./install.sh` copies the three pieces into place and runs `herdr-app check`. The repo is the source of truth; edit here, then re-run it. Requires Herdr (desktop app) and python3.
 
 ## CLI
-- `survey ask SPEC [--timeout S]` open the pane, wait, print `{action, cancelled, data}`. Exit 0 answered, 2 bad spec, 3 timed out (pane stays open, answer lands in `SPEC.result.json`), 4 could not open.
-- `survey show SPEC` open a `live: true` panel and return; rewrite the spec to update it.
-- Image `src` values (local paths or URLs) are copied to `~/.config/herdr-app/data/survey/` and the spec is rewritten to point there.
+- `survey ask SPEC [--timeout S]` copy the spec into a private (0700) temp dir, open the pane on that copy, wait, print `{action, cancelled, data}`. The answer is only read if it is a regular file you own (no symlinks). Exit 0 answered, 2 bad spec, 3 timed out (pane stays open; the JSON names `result_file`), 4 could not open.
+- `survey show SPEC` open a `live: true` panel on SPEC itself and return; rewrite the spec to update it. No answer is read back.
+- Image `src` values (local paths or URLs) are copied to `~/.config/herdr-app/data/survey/` and the spec (the private copy for `ask`, the file itself for `show`) is rewritten to point there.
 
 ## Known limits
 - Charts: bar, hbar and stack only (no line or pie).
