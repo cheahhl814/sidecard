@@ -55,7 +55,7 @@ The agent chooses between its built-in ask-user and this pane by the shape of th
 "Open a live status panel for this long build and keep it updated"
 ```
 
-For one plain multiple-choice question or a permission prompt, the agent should use its built-in ask-user instead — survey is for 3+ fields, any non-choice field, content shown beside the controls, multi-tab questionnaires, or live status panels.
+For one plain multiple-choice question or a permission prompt, the agent should use its built-in ask-user instead — survey is for 2+ questions (including ones the agent would otherwise type in chat), any non-choice field, content shown beside the controls, multi-tab questionnaires, or live status panels.
 
 ### CLI
 
