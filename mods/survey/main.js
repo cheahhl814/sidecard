@@ -1,7 +1,7 @@
 // Survey: a form pane an agent fires from the shell (`survey ask spec.json`). Props: { spec: "/abs/spec.json" }.
 // Spec: { title, description?, fields | pages:[{title, fields}], actions?, live? }. Answers -> <spec>.result.json { action, cancelled, data }.
 // Field kinds are listed in KINDS; every field may carry `showIf: {id, equals | in | not}` and `required`. See ~/.claude/skills/survey/SKILL.md.
-import { View, div, image } from "gpui-kit";
+import { View, div, image, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, CalendarState, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { theme, props, readTextFile, writeTextFile, run, checking } from "herdr";
 
@@ -43,6 +43,7 @@ const FIXTURE = { title: "Check", pages: [{ title: "P1", fields: [
   { id: "rk", kind: "ranking", label: "Rk", options: ["a", "b"] }, { id: "g", kind: "grid", label: "G", rows: ["r1"], cols: ["c1", "c2"] }] },
   { title: "P2", fields: [{ id: "ch", kind: "chart", label: "C", type: "bar", data: [{ label: "a", value: 3 }, { label: "b", value: 5 }] },
     { id: "ch2", kind: "chart", label: "C2", type: "hbar", data: [{ label: "a", value: 3 }] }, { id: "ch3", kind: "chart", label: "C3", type: "stack", data: [{ label: "a", value: 3 }, { label: "b", value: 1 }] },
+    { id: "ch4", kind: "chart", label: "C4", type: "line", data: [{ label: "a", value: -1 }, { label: "b", value: 4 }] }, { id: "ch5", kind: "chart", label: "C5", type: "pie", data: [{ label: "a", value: 3 }, { label: "b", value: 0 }] },
     { id: "im", kind: "image", label: "Im", src: "x.png" }, { id: "se", kind: "section", label: "Sec" }, { id: "pr", kind: "progress", label: "P", value: 0.5 },
     { id: "m", kind: "multi", label: "M", options: ["a"], showIf: { id: "a", equals: "x" } }, { id: "ta", kind: "textarea", label: "T" }, { id: "ck", kind: "checkbox", label: "C" }] }] };
 
@@ -216,8 +217,32 @@ export default class Survey extends View {
       const data = f.data, max = Math.max(...data.map((d) => d.value), 1), total = data.reduce((a, d) => a + d.value, 0) || 1, col = (i, d) => d.color ?? PALETTE[i % PALETTE.length];
       if (f.type === "hbar") return v_flex().gap(5).children(data.map((d, i) => h_flex().gap(8).items_center().child(div().w(90).flex_none().truncate().text_size(11).child(d.label))
         .child(div().flex_1().min_w(0).h(14).rounded(3).bg(t.border).child(div().h(14).rounded(3).bg(col(i, d)).w(`${Math.round((d.value / max) * 100)}%`))).child(div().w(36).flex_none().text_size(11).text_color(t.dim).child(String(d.value)))));
+      const legend = (sum) => h_flex().gap(10).flex_wrap().children(data.map((d, i) => h_flex().gap(4).items_center().child(div().w(10).h(10).rounded(2).bg(col(i, d))).child(div().text_size(11).child(`${d.label} ${Math.round((Math.max(0, d.value) / sum) * 100)}%`))));
       if (f.type === "stack") return v_flex().gap(6).child(h_flex().h(16).rounded(4).overflow_hidden().children(data.map((d, i) => div().h(16).bg(col(i, d)).w(`${(d.value / total) * 100}%`))))
-        .child(h_flex().gap(10).flex_wrap().children(data.map((d, i) => h_flex().gap(4).items_center().child(div().w(10).h(10).rounded(2).bg(col(i, d))).child(div().text_size(11).child(`${d.label} ${Math.round((d.value / total) * 100)}%`)))));
+        .child(legend(total));
+      // Path coordinates are percentages of the painted box, so both charts follow the pane's width and zoom.
+      const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
+      if (f.type === "pie") {
+        const sum = data.reduce((a, d) => a + Math.max(0, d.value), 0) || 1;
+        const at = (t) => [`${50 + 50 * Math.sin(2 * Math.PI * t)}%`, `${50 - 50 * Math.cos(2 * Math.PI * t)}%`]; // t: turns clockwise from 12 o'clock
+        let from = 0;
+        const slices = data.flatMap((d, i) => { const share = Math.max(0, d.value) / sum, a = from; from += share;
+          if (!share) return [];
+          // two arcs, so a 100% slice (same start and end point) still draws
+          return [layer(PathBuilder.fill().move_to("50%", "50%").line_to(...at(a)).arc_to("50%", "50%", 0, false, true, ...at(a + share / 2)).arc_to("50%", "50%", 0, false, true, ...at(a + share)).close().build(), col(i, d))]; });
+        return v_flex().gap(8).child(div().relative().w(140).h(140).flex_none().children(slices)).child(legend(sum));
+      }
+      if (f.type === "line") {
+        const lo = Math.min(0, ...data.map((d) => d.value)), span = max - lo, color = f.color ?? PALETTE[0];
+        const x = (i) => ((i + 0.5) / data.length) * 100, y = (v) => 95 - ((v - lo) / span) * 90;
+        const line = data.length > 1 && data.reduce((p, d, i) => p[i ? "line_to" : "move_to"](`${x(i)}%`, `${y(d.value)}%`), PathBuilder.stroke(2)).build();
+        const row = (text, dim) => h_flex().children(data.map((d) => div().flex_1().min_w(0).truncate().text_center().text_size(10.5).when(dim, (e) => e.text_color(t.dim)).child(String(text(d)))));
+        return v_flex().gap(3).child(row((d) => d.value, true))
+          .child(div().relative().w_full().h(110).border_b(1).border_color(t.border)
+            .when(Boolean(line), (e) => e.child(layer(line, color)))
+            .children(data.map((d, i) => div().absolute().left(`${x(i)}%`).top(`${y(d.value)}%`).ml(-3).mt(-3).w(6).h(6).rounded(3).bg(d.color ?? color))))
+          .child(row((d) => d.label, false));
+      }
       return h_flex().gap(8).items_end().h(150).children(data.map((d, i) => v_flex().flex_1().min_w(0).gap(3).items_center().justify_end()
         .child(div().text_size(10.5).text_color(t.dim).child(String(d.value))).child(div().w_full().rounded(3).bg(col(i, d)).h(Math.max(2, Math.round((d.value / max) * 100))))
         .child(div().w_full().truncate().text_center().text_size(10.5).child(d.label))));

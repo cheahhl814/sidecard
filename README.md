@@ -1,29 +1,123 @@
-# survey: a form side pane for coding agents in Herdr
+# survey
 
-An agent writes a small JSON spec and runs `survey ask spec.json`. A native form opens beside its terminal, the person fills it in, and the answers come back as JSON on stdout. No MCP server; it is a Herdr mod plus one script.
+[![Type](https://img.shields.io/badge/type-Herdr%20mod-blueviolet)](#-installation)
+[![Interface](https://img.shields.io/badge/interface-CLI-blue)](#-usage)
+[![License](https://img.shields.io/badge/license-MIT-green)](#license)
 
-```
+A form side pane for coding agents in [Herdr](https://herdr.app): the agent writes a small JSON spec and runs `survey ask spec.json`. A native form opens beside its terminal, the person fills it in, and the answers come back as JSON on stdout — a blocking ask-user built from one Herdr mod and one script, with no MCP server.
+
+```text
 agent -> survey ask spec.json -> Herdr mod pane (pages, calendar, rating, charts...) -> spec.json.result.json -> stdout
 ```
 
-Use it where the harness's own ask-user is too small: multi-field forms, dates and times, ratings and scales, tabs, charts and images beside the question, and live status panels. Keep plain single questions and permissions on the built-in prompts.
+## Contents
 
-## Layout
-- `mods/survey/` the Herdr mod (`main.js`, `mod.json`) -> `~/.config/herdr-app/mods/survey/`
-- `bin/survey` the CLI (`ask`, `show`) -> `~/.local/bin/survey`
-- `skill/SKILL.md` tells Claude Code when to choose survey vs AskUserQuestion and documents every field kind -> `~/.claude/skills/survey/`
-- `examples/` specs to try: `survey ask examples/tour.json`
+- [Installation](#-installation)
+- [Usage](#-usage)
+- [How it works](#-how-it-works)
+- [Field kinds](#-field-kinds)
+- [Repository layout](#-repository-layout)
+- [Hard guarantees](#-hard-guarantees)
+- [Known limits](#-known-limits)
+- [Provenance](#provenance)
 
-## Install
-`./install.sh` copies the three pieces into place and runs `herdr-app check`. The repo is the source of truth; edit here, then re-run it. Requires Herdr (desktop app) and python3.
+## 🚀 Installation
 
-## CLI
-- `survey ask SPEC [--timeout S]` copy the spec into a private (0700) temp dir, open the pane on that copy, wait, print `{action, cancelled, data}`. The answer is only read if it is a regular file you own (no symlinks). Exit 0 answered, 2 bad spec, 3 timed out (pane stays open; the JSON names `result_file`), 4 could not open.
-- `survey show SPEC` open a `live: true` panel on SPEC itself and return; rewrite the spec to update it. No answer is read back.
-- Image `src` values (local paths or URLs) are copied to `~/.config/herdr-app/data/survey/` and the spec (the private copy for `ask`, the file itself for `show`) is rewritten to point there.
+This is an **agent-facing tool**, not a user-facing library. The recommended install path is to let your AI agent set it up.
 
-## Known limits
-- Charts: bar, hbar and stack only (no line or pie).
-- The pane opens beside the *focused* pane, normally the agent's terminal.
-- Untested: the images, charts, grid, ranking and tab flow in a full submit; tested: choice, multi, checkbox, text, textarea, date, datetime, time (12/24h), required-field errors, Submit and auto-close.
+**Option A — give your agent this prompt (recommended):**
+
+```text
+Install the survey mod from this repository: clone it, run ./install.sh,
+and confirm `herdr-app check` passes. Then read skill/SKILL.md to learn
+when to choose survey over your built-in ask-user prompt.
+```
+
+**Option B — manual install:**
+
+```bash
+git clone <repository-url>
+cd survey
+./install.sh
+```
+
+> [!TIP]
+> `./install.sh` copies the three pieces into place — the Herdr mod, the `survey` CLI, and the agent skill — and runs `herdr-app check` to verify. The repo is the source of truth: edit here, then re-run it. Requires the Herdr desktop app and `python3`.
+
+## 💡 Usage
+
+The agent chooses between its built-in ask-user and this pane by the shape of the question:
+
+```text
+"Ask me these five deployment questions at once, with hints"
+"Show me a date/time picker instead of asking me to type a timestamp"
+"Put a chart of the options next to the question"
+"Open a live status panel for this long build and keep it updated"
+```
+
+For one plain multiple-choice question or a permission prompt, the agent should use its built-in ask-user instead — survey is for 3+ fields, any non-choice field, content shown beside the controls, multi-tab questionnaires, or live status panels.
+
+### CLI
+
+| Command | Behaviour | Exit codes |
+|:--------|:----------|:-----------|
+| `survey ask SPEC [--timeout S]` | Copy the spec into a private (0700) temp dir, open the pane on that copy, wait, print `{action, cancelled, data}` | 0 answered · 2 bad spec · 3 timed out (pane stays open; the JSON names `result_file`) · 4 could not open |
+| `survey show SPEC` | Open a `live: true` panel on SPEC itself and return immediately; rewrite the spec to update it. No answer is read back | 0 opened |
+
+Both commands accept the specs in [`examples/`](examples/): start with `survey ask examples/tour.json`.
+
+## 🧭 How it works
+
+1. The agent writes a JSON spec (`fields` for one form, or `pages` for Back/Next tabs) and runs `survey ask spec.json`.
+2. The CLI copies the spec into a private temp dir and tells the Herdr mod to open a pane on that copy.
+3. The person fills the form and clicks Submit (or Cancel); the mod writes `spec.result.json` next to the private copy.
+4. The CLI reads the result — only if it is a regular file owned by the caller — and prints it to stdout.
+
+Image `src` values (local paths or URLs) are copied to `~/.config/herdr-app/data/survey/` and the spec is rewritten to point there.
+
+## 📋 Field kinds
+
+All fields take `id`, `label`, and optional `hint`, `required`, `default`, and `showIf` conditions; `pages` gives multi-tab forms with Back/Next.
+
+| Group | Kinds |
+|:------|:------|
+| Choices | `choice`, `multi`, `dropdown`, `ranking`, `image_choice` (each with an optional "Other…" override) |
+| Text and numbers | `text`, `textarea`, `number`, `checkbox`, `rating`, `scale`, `slider` |
+| Dates and times | `date`, `time` (12/24-hour display, `minuteStep`; answers are always 24-hour `HH:MM`), `datetime` |
+| Display only | `info`, `section`, `image`, `chart` (bar, hbar, stack, line, pie), `progress` |
+
+[`skill/SKILL.md`](skill/SKILL.md) is the full field reference and the routing rules agents follow.
+
+## 📁 Repository layout
+
+```text
+survey/
+├── mods/survey/        # The Herdr mod (main.js, mod.json)
+├── bin/survey          # The CLI (ask, show)
+├── skill/SKILL.md      # Agent skill: routing rules + full field reference
+├── examples/           # Ready-to-run specs (basic, time, tour)
+├── install.sh          # Deploys mod + CLI + skill, runs herdr-app check
+└── README.md           # This file
+```
+
+## 🔒 Hard guarantees
+
+- **No MCP server** — the pane is driven by a plain CLI call, so the Bash result acts as a blocking ask-user in any harness that can run a command.
+- **Private result path** — `survey ask` works inside a 0700 temp dir, and reads the result only if it is a regular file owned by the caller (no symlink following).
+- **Explicit exit contract** — answered / bad spec / timed out / could not open are distinguishable without parsing prose; a timeout leaves the pane open and names the `result_file`.
+- **Cancelled means stop** — the result JSON carries `action` and `cancelled` so the agent never proceeds on a dismissed form.
+- **Live mode is opt-in** — `survey show` only displays; it never reads answers back.
+
+## ⚠️ Known limits
+
+- A line chart draws one series only.
+- The pane opens beside the currently *focused* pane, which is normally the agent's terminal.
 - `main.js` changes reload every open copy of the mod, including a pane someone is filling in.
+
+## Provenance
+
+README structured after the [skill-forge](https://github.com/cheahhl814/skill-forge) README standard (tool profile). Not built with skill-forge — this is a Herdr mod, not an agent skill built by that pipeline; the skill at [`skill/SKILL.md`](skill/SKILL.md) is hand-written.
+
+## License
+
+Released under the MIT License — see the license file in this repository for details.

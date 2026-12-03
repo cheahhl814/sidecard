@@ -30,6 +30,6 @@ Exit 2 = bad spec (message says why); fix and retry.
 - rating (`max`, default 5), scale (`min`,`max`,`minLabel`,`maxLabel`), slider (`min`,`max`,`step`): numbers.
 - date -> "YYYY-MM-DD"; time -> "HH:MM" 24h (`format:"12"|"24"` for what the person sees, `minuteStep`); datetime -> "YYYY-MM-DD HH:MM".
 - grid: `rows`, `cols` -> `{row: col}`.
-- Display only (no answer): info (`value`), section, image (`src` local path or URL, `width`,`height`), chart (`type` bar|hbar|stack, `data:[{label,value}]`), progress (`value` 0-1, `text`).
+- Display only (no answer): info (`value`), section, image (`src` local path or URL, `width`,`height`), chart (`type` bar|hbar|stack|line|pie, `data:[{label,value}]`), progress (`value` 0-1, `text`).
 
 **Live panel**: `survey show spec.json` returns at once; set `"live":true` and rewrite the file to update (batch updates, a few per task at most).

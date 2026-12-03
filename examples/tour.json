@@ -184,6 +184,30 @@
      ]
     },
     {
+     "id": "c4",
+     "kind": "chart",
+     "type": "line",
+     "label": "Chart: line",
+     "data": [
+      { "label": "Mon", "value": 4 },
+      { "label": "Tue", "value": 7 },
+      { "label": "Wed", "value": 3 },
+      { "label": "Thu", "value": 9 },
+      { "label": "Fri", "value": 6 }
+     ]
+    },
+    {
+     "id": "c5",
+     "kind": "chart",
+     "type": "pie",
+     "label": "Chart: pie",
+     "data": [
+      { "label": "Docs", "value": 30 },
+      { "label": "Code", "value": 55 },
+      { "label": "Tests", "value": 15 }
+     ]
+    },
+    {
      "id": "fin",
      "kind": "checkbox",
      "label": "I filled this in on purpose",
