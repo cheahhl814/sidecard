@@ -16,6 +16,7 @@ agent -> survey ask spec.json -> Herdr mod pane (pages, calendar, rating, charts
 - [Usage](#-usage)
 - [How it works](#-how-it-works)
 - [Field kinds](#-field-kinds)
+- [Comment on selection](#-comment-on-selection)
 - [Repository layout](#-repository-layout)
 - [Hard guarantees](#-hard-guarantees)
 - [Known limits](#-known-limits)
@@ -62,9 +63,9 @@ For one plain multiple-choice question or a permission prompt, the agent should 
 | Command | Behaviour | Exit codes |
 |:--------|:----------|:-----------|
 | `survey ask SPEC [--timeout S]` | Copy the spec into a private (0700) temp dir, open the pane on that copy, wait, print `{action, cancelled, data}` | 0 answered · 2 bad spec · 3 timed out (pane stays open; the JSON names `result_file`) · 4 could not open |
-| `survey show SPEC` | Open a `live: true` panel on SPEC itself and return immediately; rewrite the spec to update it. No answer is read back | 0 opened |
+| `survey show SPEC` | Open a card with no buttons on SPEC itself and return immediately; rewrite the spec to update it. No answer is read back | 0 opened |
 
-Both commands accept the specs in [`examples/`](examples/): start with `survey ask examples/tour.json`.
+Both commands accept the specs in [`examples/`](examples/): start with `survey ask examples/tour.json`, or `survey show examples/show.json`. `python3 test_survey.py` checks spec validation.
 
 ## 🧭 How it works
 
@@ -84,7 +85,17 @@ All fields take `id`, `label`, and optional `hint`, `required`, `default`, and `
 | Choices | `choice`, `multi`, `dropdown`, `ranking`, `image_choice` (each with an optional "Other…" override) |
 | Text and numbers | `text`, `textarea`, `number`, `checkbox`, `rating`, `scale`, `slider` |
 | Dates and times | `date`, `time` (12/24-hour display, `minuteStep`; answers are always 24-hour `HH:MM`), `datetime` |
-| Display only | `info`, `section`, `image`, `chart` (bar, hbar, stack, line, pie), `progress` |
+| Grid | `grid` (one choice per row) |
+| Display only | `info`, `section`, `image`, `chart` (bar, hbar, stack, line, pie), `progress`, `table`, `metric`, `steps`, `code` (with Copy) |
+| Layout | `row` (side by side), `card` (bordered group); both hold `fields` and nest |
+
+A top-level `actions` list (`[{id, label, primary}]`) replaces the Submit/Cancel buttons; the clicked id comes back as `action`.
+
+**Diagrams** are images: the agent skill describes drawing them with [design-pack](https://github.com/cheahhl814/design-pack)'s SVG library (optional, not installed by `install.sh`) and showing the PNG in an `image` field.
+
+## 💬 Comment on selection
+
+Select text in an agent's terminal, open the command palette, run **Comment on selection**, write a note and send it. The agent receives the quoted text and your note as a message (`hc send`). The row and card layouts, the `metric`/`steps`/`table`/`code` kinds and this feature borrow ideas from [herdr-huddle](https://github.com/jotafurtado/herdr-huddle) by Jota Furtado (MIT).
 
 [`skill/SKILL.md`](skill/SKILL.md) is the full field reference and the routing rules agents follow.
 
@@ -92,10 +103,11 @@ All fields take `id`, `label`, and optional `hint`, `required`, `default`, and `
 
 ```text
 survey/
-├── mods/survey/        # The Herdr mod (main.js, mod.json)
+├── mods/survey/        # The Herdr mod (main.js, comment.js, mod.json)
 ├── bin/survey          # The CLI (ask, show)
 ├── skill/SKILL.md      # Agent skill: routing rules + full field reference
-├── examples/           # Ready-to-run specs (basic, time, tour)
+├── examples/           # Ready-to-run specs (basic, time, tour, show)
+├── test_survey.py      # Spec validation check
 ├── install.sh          # Deploys mod + CLI + skill, runs herdr-app check
 └── README.md           # This file
 ```
@@ -106,7 +118,8 @@ survey/
 - **Private result path** — `survey ask` works inside a 0700 temp dir, and reads the result only if it is a regular file owned by the caller (no symlink following).
 - **Explicit exit contract** — answered / bad spec / timed out / could not open are distinguishable without parsing prose; a timeout leaves the pane open and names the `result_file`.
 - **Cancelled means stop** — the result JSON carries `action` and `cancelled` so the agent never proceeds on a dismissed form.
-- **Live mode is opt-in** — `survey show` only displays; it never reads answers back.
+- **Show never blocks** — `survey show` only displays; it never reads answers back.
+- **Comments only reach agents** — nothing is sent unless a running agent owns that terminal, so a comment cannot run as a shell command.
 
 ## ⚠️ Known limits
 

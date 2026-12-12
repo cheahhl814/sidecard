@@ -1,0 +1,12 @@
+{
+  "title": "Deploy status",
+  "fields": [
+    {"kind": "row", "fields": [
+      {"kind": "card", "fields": [{"id": "p95", "kind": "metric", "label": "p95 latency", "value": 182, "unit": "ms", "delta": "-12 since last run"}]},
+      {"kind": "card", "fields": [{"id": "err", "kind": "metric", "label": "Errors", "value": 3, "delta": "+1"}]}
+    ]},
+    {"id": "steps", "kind": "steps", "label": "Pipeline", "steps": [{"label": "Build", "status": "done"}, {"label": "Deploy", "status": "active", "detail": "2 of 5 hosts"}, {"label": "Smoke test"}]},
+    {"id": "svc", "kind": "table", "label": "Services", "columns": ["Service", "Status", "Time (s)"], "rows": [["api", "ok", 41], ["billing", "failed", 52]]},
+    {"id": "cmd", "kind": "code", "label": "Roll back", "value": "deploy rollback --service billing"}
+  ]
+}

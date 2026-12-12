@@ -1,20 +1,29 @@
 #!/usr/bin/env python3
 """survey ask SPEC.json [--timeout S]  open a form pane beside the focused pane; print the answers as JSON.
-survey show SPEC.json                  open a (live) panel and return; edit SPEC.json to update it.
+survey show SPEC.json                  open a live card (no buttons) and return; rewrite SPEC.json to update it.
 Exit: 0 answered, 2 bad spec, 3 timed out (pane stays open; the JSON names result_file, in a private temp dir), 4 could not open."""
 import json, os, subprocess, sys, time
 
 import hashlib, shutil, stat, tempfile, urllib.request
 KINDS = {"choice", "multi", "dropdown", "image_choice", "text", "textarea", "number", "checkbox", "rating", "scale", "slider", "date", "time", "datetime",
-         "ranking", "grid", "info", "section", "image", "chart", "progress"}  # keep in sync with mods/survey/main.js
+         "ranking", "grid", "info", "section", "image", "chart", "progress",
+         "table", "metric", "steps", "code", "row", "card"}  # keep in sync with mods/survey/main.js
+CONTAINERS = {"row", "card"}  # layout only: hold "fields", need no id
 WITH_OPTIONS = {"choice", "multi", "dropdown", "image_choice", "ranking"}
 ASSETS = os.path.expanduser("~/.config/herdr-app/data/survey")  # the mod loads images relative to ~/.config/herdr-app
 
 def bad(msg):
     print(json.dumps({"error": msg})); sys.exit(2)
 
+def nodes(items):
+    for f in items:
+        yield f
+        if f.get("kind") in CONTAINERS: yield from nodes(f.get("fields") or [])
+
 def fields(spec):
-    return [f for p in spec["pages"] for f in p.get("fields", [])] if "pages" in spec else spec.get("fields", [])
+    """Every field, containers included."""
+    top = [f for p in spec["pages"] for f in p.get("fields", [])] if "pages" in spec else spec.get("fields", [])
+    return list(nodes(top))
 
 def check(spec):
     if not isinstance(spec, dict) or not (isinstance(spec.get("fields"), list) or isinstance(spec.get("pages"), list)): bad("spec needs fields or pages")
@@ -22,6 +31,9 @@ def check(spec):
     seen = set()
     for f in fields(spec):
         i = f.get("id"); k = f.get("kind")
+        if k in CONTAINERS:
+            if not isinstance(f.get("fields"), list): bad(f"{k}: fields array required")
+            continue
         if not i or i in seen: bad(f"field id missing or duplicate: {i}")
         seen.add(i)
         if k not in KINDS: bad(f"field {i}: unknown kind {k}; use one of {sorted(KINDS)}")
@@ -29,32 +41,41 @@ def check(spec):
         if k == "grid" and not (f.get("rows") and f.get("cols")): bad(f"field {i}: rows and cols required")
         if k == "chart" and not f.get("data"): bad(f"field {i}: data required, [{{label, value}}]")
         if k == "image" and not f.get("src"): bad(f"field {i}: src required")
+        if k == "table" and not (f.get("columns") and isinstance(f.get("rows"), list) and all(isinstance(r, list) for r in f["rows"])): bad(f"field {i}: columns and rows (a list of lists) required")
+        if k == "steps" and not f.get("steps"): bad(f"field {i}: steps required, [{{label, status}}]")
+        if k in ("metric", "code") and f.get("value") is None: bad(f"field {i}: value required")
 
 def asset(src):
-    """Copy a local file or download a URL into the mod's asset folder; return the app-relative path."""
+    """Copy a local file or download a URL into the mod's asset folder; return the app-relative path.
+    The name comes from the content, so an image redrawn at the same path never shows a stale copy."""
     if src.startswith("data/survey/"): return src
-    os.makedirs(ASSETS, exist_ok=True)
-    ext = os.path.splitext(src.split("?")[0])[1].lower() or ".png"
-    name = hashlib.sha1(src.encode()).hexdigest()[:16] + ext
-    dest = os.path.join(ASSETS, name)
     try:
         if src.startswith(("http://", "https://")):
-            with urllib.request.urlopen(src, timeout=15) as r, open(dest, "wb") as out: shutil.copyfileobj(r, out)
-        else: shutil.copyfile(os.path.expanduser(src), dest)
+            with urllib.request.urlopen(src, timeout=15) as r: data = r.read()
+        else:
+            with open(os.path.expanduser(src), "rb") as f: data = f.read()
+        os.makedirs(ASSETS, exist_ok=True)
+        name = hashlib.sha1(data).hexdigest()[:16] + (os.path.splitext(src.split("?")[0])[1].lower() or ".png")
+        with open(os.path.join(ASSETS, name), "wb") as out: out.write(data)
     except Exception as e: bad(f"cannot load image {src}: {e}")
     return "data/survey/" + name
+
+def sources(spec):
+    """(holder, key) for every image path in the spec."""
+    for f in fields(spec):
+        if f.get("src"): yield f, "src"
+        for o in f.get("options", []):
+            if isinstance(o, dict) and o.get("image"): yield o, "image"
 
 def localize(path, spec):
     """Rewrite image sources the mod cannot read (absolute paths, URLs) to copies it can; saves the spec only if something changed."""
     changed = False
-    for f in fields(spec):
-        if f.get("src"): n = asset(f["src"]); changed |= n != f["src"]; f["src"] = n
-        for o in f.get("options", []):
-            if isinstance(o, dict) and o.get("image"): n = asset(o["image"]); changed |= n != o["image"]; o["image"] = n
+    for holder, key in sources(spec):
+        n = asset(holder[key]); changed |= n != holder[key]; holder[key] = n
     if changed: json.dump(spec, open(path, "w"), indent=1)
 
-def open_pane(path):
-    props = json.dumps({"spec": path})
+def open_pane(path, show=False):
+    props = json.dumps({"spec": path, "show": show})
     r = subprocess.run(["herdr-app", "do", "pane.split", "--direction", "right", "--mod", "survey", "--props", props], capture_output=True, text=True)
     if r.returncode: print(json.dumps({"error": "could not open pane", "detail": (r.stdout + r.stderr).strip()[-300:]})); sys.exit(4)
 
@@ -69,13 +90,18 @@ def read_result(result):
         return f.read().strip()
 
 def main(a):
+    if len(a) == 2 and a[0] == "asset": print(asset(a[1])); return  # used by the mod for images in a live card
     if len(a) < 2 or a[0] not in ("ask", "show"): print(__doc__); sys.exit(2)
     path = os.path.abspath(a[1]); timeout = float(a[a.index("--timeout") + 1]) if "--timeout" in a else 110
     try: spec = json.load(open(path))
     except Exception as e: bad(f"cannot read spec: {e}")
     check(spec)
     if a[0] == "show":  # live panel: the agent keeps rewriting `path`, so the mod reads it directly; no answer is read back
-        localize(path, spec); open_pane(path); print(json.dumps({"opened": path})); return
+        # The mod resolves images on every reread, so the agent's file is never rewritten; here they are only checked.
+        for holder, key in sources(spec):
+            if not holder[key].startswith(("/", "~", "http://", "https://", "data/survey/")): bad(f"show needs an absolute image path or URL, got {holder[key]}")
+            asset(holder[key])
+        open_pane(path, show=True); print(json.dumps({"opened": path})); return
     # ask: a private 0700 directory per call, so nobody else can plant, swap or read the spec or the answer
     work = tempfile.mkdtemp(prefix="survey-"); priv = os.path.join(work, "spec.json")
     json.dump(spec, open(priv, "w"), indent=1); localize(priv, spec)

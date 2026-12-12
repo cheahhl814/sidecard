@@ -3,10 +3,13 @@
 // Field kinds are listed in KINDS; every field may carry `showIf: {id, equals | in | not}` and `required`. See ~/.claude/skills/survey/SKILL.md.
 import { View, div, image, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, CalendarState, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
-import { theme, props, readTextFile, writeTextFile, run, checking } from "herdr";
+import { theme, props, readTextFile, writeTextFile, run, checking, settings, exec, home } from "herdr";
+import { startComment, renderComment } from "./comment.js";
 
-export const KINDS = ["choice", "multi", "dropdown", "image_choice", "text", "textarea", "number", "checkbox", "rating", "scale", "slider", "date", "time", "datetime", "ranking", "grid", "info", "section", "image", "chart", "progress"];
-const DISPLAY = new Set(["info", "section", "image", "chart", "progress"]);
+export const KINDS = ["choice", "multi", "dropdown", "image_choice", "text", "textarea", "number", "checkbox", "rating", "scale", "slider", "date", "time", "datetime", "ranking", "grid", "info", "section", "image", "chart", "progress", "table", "metric", "steps", "code", "row", "card"];
+const DISPLAY = new Set(["info", "section", "image", "chart", "progress", "table", "metric", "steps", "code"]);
+const CONTAINERS = new Set(["row", "card"]); // layout only: hold `fields`, have no answer
+const STEP = { done: ["✓", "#6fcf97"], active: ["●", "#5b7bf0"], pending: ["○", null], failed: ["✗", "#e06c75"] };
 const WITH_OPTIONS = new Set(["choice", "multi", "dropdown", "image_choice", "ranking"]);
 const ACTIONS = [{ id: "submit", label: "Submit", primary: true }, { id: "cancel", label: "Cancel" }];
 const PALETTE = ["#5b7bf0", "#6fcf97", "#e5c07b", "#e06c75", "#c678dd", "#56b6c2"];
@@ -14,13 +17,18 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const pad = (n) => String(n).padStart(2, "0");
 
-export const allFields = (s) => (s.pages ? s.pages.flatMap((p) => p.fields ?? []) : s.fields ?? []);
+const top = (s) => (s.pages ? s.pages.flatMap((p) => p.fields ?? []) : s.fields ?? []);
+const nodes = (list) => list.flatMap((f) => (CONTAINERS.has(f.kind) ? [f, ...nodes(f.fields ?? [])] : [f]));
+// Leaf fields only. `_up` collects the containers' showIf, so hiding a card hides (and drops) what is in it.
+const leaves = (list, up) => list.flatMap((f) => { if (CONTAINERS.has(f.kind)) return leaves(f.fields ?? [], f.showIf ? [...up, f.showIf] : up); f._up = up; return [f]; });
+export const allFields = (s) => leaves(top(s), []);
 // Returns an error string, or null. The survey script repeats these rules.
 export const validate = (s) => {
   if (!s || typeof s !== "object" || !(Array.isArray(s.fields) || Array.isArray(s.pages))) return "spec needs fields or pages";
   if (s.pages && s.pages.some((p) => !Array.isArray(p.fields))) return "every page needs a fields array";
   const ids = new Set();
-  for (const f of allFields(s)) {
+  for (const f of nodes(top(s))) {
+    if (CONTAINERS.has(f.kind)) { if (!Array.isArray(f.fields)) return `${f.kind}: fields array required`; continue; }
     if (!f.id || ids.has(f.id)) return `field id missing or duplicate: ${f.id}`;
     ids.add(f.id);
     if (!KINDS.includes(f.kind)) return `field ${f.id}: unknown kind ${f.kind}`;
@@ -28,6 +36,9 @@ export const validate = (s) => {
     if (f.kind === "grid" && !(f.rows?.length && f.cols?.length)) return `field ${f.id}: rows and cols required`;
     if (f.kind === "chart" && !(f.data?.length)) return `field ${f.id}: data required ([{label,value}])`;
     if (f.kind === "image" && !f.src) return `field ${f.id}: src required`;
+    if (f.kind === "table" && !(f.columns?.length && Array.isArray(f.rows) && f.rows.every(Array.isArray))) return `field ${f.id}: columns and rows (a list of lists) required`;
+    if (f.kind === "steps" && !(Array.isArray(f.steps) && f.steps.length)) return `field ${f.id}: steps required ([{label,status}])`;
+    if ((f.kind === "metric" || f.kind === "code") && f.value == null) return `field ${f.id}: value required`;
   }
   return null;
 };
@@ -45,15 +56,22 @@ const FIXTURE = { title: "Check", pages: [{ title: "P1", fields: [
     { id: "ch2", kind: "chart", label: "C2", type: "hbar", data: [{ label: "a", value: 3 }] }, { id: "ch3", kind: "chart", label: "C3", type: "stack", data: [{ label: "a", value: 3 }, { label: "b", value: 1 }] },
     { id: "ch4", kind: "chart", label: "C4", type: "line", data: [{ label: "a", value: -1 }, { label: "b", value: 4 }] }, { id: "ch5", kind: "chart", label: "C5", type: "pie", data: [{ label: "a", value: 3 }, { label: "b", value: 0 }] },
     { id: "im", kind: "image", label: "Im", src: "x.png" }, { id: "se", kind: "section", label: "Sec" }, { id: "pr", kind: "progress", label: "P", value: 0.5 },
-    { id: "m", kind: "multi", label: "M", options: ["a"], showIf: { id: "a", equals: "x" } }, { id: "ta", kind: "textarea", label: "T" }, { id: "ck", kind: "checkbox", label: "C" }] }] };
+    { id: "m", kind: "multi", label: "M", options: ["a"], showIf: { id: "a", equals: "x" } }, { id: "ta", kind: "textarea", label: "T" }, { id: "ck", kind: "checkbox", label: "C" },
+    { kind: "row", fields: [{ kind: "card", label: "Card", fields: [{ id: "mt", kind: "metric", label: "M", value: 3, unit: "ms", delta: "+1" }] },
+      { id: "st", kind: "steps", steps: [{ label: "a", status: "done", detail: "d" }, { label: "b" }] }] },
+    { id: "tb", kind: "table", label: "T", columns: ["a", "b"], rows: [["x", 1], ["y", 2]] }, { id: "cd", kind: "code", label: "Code", value: "one\ntwo" }] }] };
 
 export default class Survey extends View {
   init(p, cx) {
-    this.path = p?.spec ?? props()?.spec; this.spec = null; this.err = ""; this.done = null; this.raw = null; this.page = 0; this.dd = null;
+    this.path = p?.spec ?? props()?.spec; this.show = Boolean(p?.show ?? props()?.show);
+    // Opened without a spec (the "Comment on selection" palette entry): comment mode.
+    this.comment = !this.path && !checking() ? startComment() : null;
+    if (this.comment) return;
+    this.made = new Set(); this.spec = null; this.err = ""; this.done = null; this.raw = null; this.page = 0; this.dd = null;
     this.pick = {}; this.other = {}; this.text = {}; this.val = {}; this.cal = {}; this.sl = {}; this.tm = {};
     if (checking()) { this.spec = { ...FIXTURE, pages: [{ title: "All", fields: allFields(FIXTURE) }, { title: "Two", fields: [] }] }; this.build(); return; }
     this.load(cx);
-    cx.timer.every(1500, (cx) => { if (this.spec?.live && !this.done) this.load(cx); });
+    cx.timer.every(1500, (cx) => { if ((this.show || this.spec?.live) && !this.done) this.load(cx); });
   }
 
   load(cx) {
@@ -61,18 +79,43 @@ export default class Survey extends View {
       const raw = await readTextFile(this.path).catch(() => null);
       if (raw === this.raw) return;
       this.raw = raw;
-      try { const s = JSON.parse(raw ?? ""); this.err = validate(s) ?? ""; if (!this.err) { const first = !this.spec; this.spec = s; if (first) this.build(); } }
-      catch { this.err = "spec is missing or not valid JSON"; }
+      let s = null, err;
+      try { s = JSON.parse(raw ?? ""); err = validate(s) ?? ""; }
+      catch { err = "spec is missing or not valid JSON"; }
+      if (!err) err = await this.localize(s);
+      if (raw !== this.raw) return; // a newer reread started while images were copying
+      this.err = err;
+      if (s && !validate(s)) { this.spec = s; this.build(); }
       cx.notify();
     });
   }
 
-  // Inputs and defaults are made once; live reloads only change what display fields show.
+  // Images a live card gained since it opened still have their original paths: copy them where the app can read them.
+  async localize(s) {
+    let err = "";
+    const fix = async (holder, key) => {
+      if (!holder[key] || String(holder[key]).startsWith("data/survey/")) return;
+      try {
+        const r = await exec(`${home()}/.local/bin/survey`, ["asset", holder[key]]);
+        if (r.code !== 0) throw new Error(r.stdout || r.stderr);
+        holder[key] = r.stdout.trim();
+      } catch (e) { err = `Cannot load image ${holder[key]}: ${String(e?.message ?? e).trim()}`; }
+    };
+    for (const f of allFields(s)) {
+      await fix(f, "src");
+      for (const o of f.options ?? []) if (typeof o === "object") await fix(o, "image");
+    }
+    return err;
+  }
+
+  // Inputs and defaults are made once per id; live reloads re-run this, so fields added later work too.
   build() {
     const input = (f, area) => { const i = area ? TextareaState.new({ placeholder: f.placeholder ?? "" }) : InputState.new({ placeholder: f.placeholder ?? "" });
       if (area) i.set_auto_grow(2, 8); if (f.default != null) i.set_value(String(f.default)); if (!area) i.on("change", (_e, cx) => cx.notify()); return i; };
     for (const f of allFields(this.spec)) {
       const opts = (f.options ?? []).map((o) => (typeof o === "string" ? { label: o } : o)); f.options = opts;
+      if (this.made.has(f.id)) continue;
+      this.made.add(f.id);
       if (f.kind === "choice" || f.kind === "dropdown" || f.kind === "image_choice") this.pick[f.id] = new Set(f.default != null ? [f.default] : f.kind === "dropdown" ? [] : opts.filter((o) => o.recommended).slice(0, 1).map((o) => o.label));
       if (f.kind === "multi") this.pick[f.id] = new Set([].concat(f.default ?? []));
       if (["choice", "multi"].includes(f.kind) && f.other) { const i = InputState.new({ placeholder: "Other…" }); i.on("change", (_e, cx) => { if (f.kind === "choice" && i.value()) this.pick[f.id].clear(); cx.notify(); }); this.other[f.id] = i; }
@@ -119,7 +162,7 @@ export default class Survey extends View {
       default: return this.val[f.id];
     }
   }
-  shown(f, vals) { return !f.showIf || matches(f.showIf, vals[f.showIf.id]); }
+  shown(f, vals) { return [...(f._up ?? []), f.showIf].every((c) => !c || matches(c, vals[c.id])); }
   collect() {
     const vals = {};
     for (const f of allFields(this.spec)) if (!DISPLAY.has(f.kind)) vals[f.id] = this.one(f);
@@ -145,7 +188,7 @@ export default class Survey extends View {
     try { data = this.collect(); bad = cancelled ? [] : this.problems(data); } catch (e) { this.err = `Internal error: ${e?.message ?? e}`; cx.notify(); return; }
     if (bad.length) {
       this.err = bad.map((b) => b.msg).join(" · ");
-      if (this.spec.pages) { const pi = this.spec.pages.findIndex((p) => p.fields.includes(bad[0].f)); if (pi >= 0) this.page = pi; }
+      if (this.spec.pages) { const pi = this.spec.pages.findIndex((p) => leaves(p.fields, []).includes(bad[0].f)); if (pi >= 0) this.page = pi; }
       cx.notify(); return;
     }
     this.err = ""; this.done = "Sending…"; cx.notify();
@@ -159,6 +202,7 @@ export default class Survey extends View {
   }
 
   render(cx) {
+    if (this.comment) return renderComment(this.comment, cx);
     const t = theme();
     const s = this.spec;
     const vals = s ? Object.fromEntries(allFields(s).filter((f) => !DISPLAY.has(f.kind)).map((f) => [f.id, this.one(f)])) : {};
@@ -248,11 +292,32 @@ export default class Survey extends View {
         .child(div().w_full().truncate().text_center().text_size(10.5).child(d.label))));
     };
 
+    const table = (f) => {
+      const numeric = f.columns.map((_, i) => f.rows.length > 0 && f.rows.every((r) => typeof r[i] === "number"));
+      const line = (cells, head) => h_flex().items_start().when(head, (x) => x.bg(t.hover)).when(!head, (x) => x.border_t(1).border_color(t.border))
+        .children(f.columns.map((_, i) => div().flex_1().min_w(0).px(8).py(4).text_size(11.5).whitespace_normal().when(head, (x) => x.font_semibold()).when(numeric[i], (x) => x.text_right()).child(String(cells[i] ?? ""))));
+      return v_flex().rounded(6).border_1().border_color(t.border).overflow_hidden().child(line(f.columns, true)).children(f.rows.map((r) => line(r, false)));
+    };
+
     const field = (f) => {
+      const inside = () => f.fields.filter((c) => this.shown(c, vals));
+      if (f.kind === "row") return h_flex().gap(12).items_start().children(inside().map((c) => div().flex_1().min_w(0).child(field(c))));
+      if (f.kind === "card") return v_flex().gap(12).p(12).rounded(8).border_1().border_color(t.border)
+        .when(Boolean(f.label), (x) => x.child(div().text_size(13).font_semibold().child(f.label))).children(inside().map(field));
       const label = div().text_size(12).font_semibold().child(`${f.label ?? f.id}${f.required ? " *" : ""}`);
       const head = [label, ...(f.hint ? [sub(f.hint)] : [])];
       const wrap = (...kids) => v_flex().gap(5).children(head).children(kids);
       switch (f.kind) {
+        case "table": return wrap(table(f));
+        case "metric": return v_flex().gap(2).child(sub(f.label ?? f.id))
+          .child(h_flex().gap(4).items_end().child(div().text_size(24).font_semibold().child(String(f.value))).child(sub(f.unit ?? "")))
+          .when(f.delta != null, (x) => x.child(sub(String(f.delta))));
+        case "steps": return wrap(...f.steps.map((s) => { const [mark, color] = STEP[s.status] ?? STEP.pending;
+          return h_flex().gap(8).items_start().child(div().w(14).flex_none().text_size(12).text_color(color ?? t.dim).child(mark))
+            .child(v_flex().flex_1().min_w(0).child(div().text_size(12).whitespace_normal().child(s.label)).when(Boolean(s.detail), (x) => x.child(sub(s.detail)))); }));
+        case "code": return wrap(v_flex().p(8).gap(2).rounded(6).border_1().border_color(t.border).bg(t.hover).font_family(settings().font_family).text_size(11.5)
+          .children(String(f.value).split("\n").map((l) => div().whitespace_normal().child(l || " "))),
+          h_flex().child(chip(`${f.id}-copy`, "Copy", false, (_e, cx) => { cx.write_to_clipboard(String(f.value)); })));
         case "section": return div().pt(6).text_size(15).font_semibold().child(f.label ?? "");
         case "info": return v_flex().gap(2).child(label).child(div().text_size(12).whitespace_normal().text_color(t.muted).child(f.value ?? ""));
         case "image": return wrap(image(f.src).w(f.width ?? 360).h(f.height ?? 200).rounded(6)).when(Boolean(f.caption), (x) => x.child(sub(f.caption)));
@@ -306,13 +371,13 @@ export default class Survey extends View {
     };
 
     const pages = s?.pages, pg = pages ? pages[Math.min(this.page, pages.length - 1)] : null;
-    const fields = s ? (pg ? pg.fields : s.fields).filter((f) => this.shown(f, vals)) : [];
+    const fields = s ? (pg ? pg.fields : s.fields).filter((f) => this.shown(f, vals)) : []; // top level; containers filter their own
     const last = !pages || this.page >= pages.length - 1;
-    const acts = s ? (s.actions ?? (s.live && !allFields(s).some((f) => !DISPLAY.has(f.kind)) ? [] : ACTIONS)) : [];
+    const acts = s ? (s.actions ?? (this.show || (s.live && !allFields(s).some((f) => !DISPLAY.has(f.kind))) ? [] : ACTIONS)) : [];
     return v_flex().id("survey").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(14).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().font_semibold().child(s?.title ?? "Survey"))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(this.done ?? (s?.live ? "live" : pages ? `${this.page + 1} / ${pages.length}` : ""))))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(this.done ?? (this.show || s?.live ? "live" : pages ? `${this.page + 1} / ${pages.length}` : ""))))
       .when(Boolean(pages), (x) => x.child(h_flex().flex_none().gap(6).px(14).pt(8).flex_wrap().children(pages.map((p, i) => chip(`tab-${i}`, p.title ?? `Page ${i + 1}`, i === this.page, (_e, cx) => { this.page = i; this.dd = null; cx.notify(); })))))
       .child(v_flex().id("sv-scroll").flex_1().min_h(0).overflow_y_scrollbar().p(14).gap(16)
         .when(Boolean(s?.description) && (!pages || this.page === 0), (x) => x.child(div().text_size(12).whitespace_normal().text_color(t.muted).child(s.description)))

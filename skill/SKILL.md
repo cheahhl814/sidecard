@@ -1,6 +1,6 @@
 ---
 name: survey
-description: Open a form or live status panel in a Herdr side pane instead of AskUserQuestion or typing questions in your reply. Use when you need 2+ answers at once (including whenever you are about to type two or more questions in chat), any date/time/number/rating/free-text/checkbox answer, a decision that needs a diff/plan/table/chart/image shown beside the controls, a multi-tab questionnaire, or a progress/status panel that updates while you keep working. For one plain multiple-choice question or a permission prompt, use AskUserQuestion (or the normal prompt) instead.
+description: Open a form or live status panel in a Herdr side pane instead of AskUserQuestion or typing questions in your reply. Use when you need 2+ answers at once (including whenever you are about to type two or more questions in chat), any date/time/number/rating/free-text/checkbox answer, a decision that needs a diff/plan/table/chart/image shown beside the controls, a multi-tab questionnaire, custom decision buttons, or a status card (table, metrics, steps, code to copy, progress) that updates while you keep working. For one plain multiple-choice question or a permission prompt, use AskUserQuestion (or the normal prompt) instead.
 ---
 
 # survey (Herdr side pane)
@@ -10,7 +10,7 @@ Only works inside Herdr. `survey` is on PATH; if the command is missing, fall ba
 **Choose the tool**
 - One question, 2-4 options, nothing else -> AskUserQuestion. Permissions -> normal prompt. Never use survey for these.
 - 2+ questions (including ones you would otherwise type in your reply), any non-choice field, content to read before deciding, or several tabs -> `survey ask`.
-- Long task with live status -> `survey show`, then rewrite the spec file to update it.
+- Information only (status, results table, long-task progress) -> `survey show`; it does not block.
 
 **Blocking form**: write the spec, then `survey ask /tmp/<name>.json [--timeout 110]` (prints JSON).
 ```json
@@ -24,6 +24,8 @@ Result: `{"action":"submit|cancel","cancelled":bool,"data":{<id>:value}}`. Cance
 Exit 3 = timed out; the pane stays open and the JSON gives `result_file` (a private temp path); tell the person, read it later.
 Exit 2 = bad spec (message says why); fix and retry.
 
+**Custom buttons** (`actions`, replaces Submit/Cancel): top-level `"actions":[{"id":"deploy","label":"Deploy now","primary":true},{"id":"later","label":"Later"},{"id":"cancel","label":"Cancel"}]`. The clicked id comes back as `action`. Only the id `cancel` sets `cancelled:true` and skips validation, so keep one. Primary buttons show only on the last page. Never pass `[]` to `ask`: nothing could answer it.
+
 **Field kinds** (all take `id`, `label`, optional `hint`, `required`, `default`, `showIf:{id, equals|in|not}`):
 - choice, multi, dropdown, ranking: `options` (strings or `{label, description, recommended}`); choice/multi take `other:true`. Answers: string / array / string / ordered array.
 - image_choice: options `{label, image}`. text, textarea, number (`min`,`max`), checkbox (bool).
@@ -31,5 +33,15 @@ Exit 2 = bad spec (message says why); fix and retry.
 - date -> "YYYY-MM-DD"; time -> "HH:MM" 24h (`format:"12"|"24"` for what the person sees, `minuteStep`); datetime -> "YYYY-MM-DD HH:MM".
 - grid: `rows`, `cols` -> `{row: col}`.
 - Display only (no answer): info (`value`), section, image (`src` local path or URL, `width`,`height`), chart (`type` bar|hbar|stack|line|pie, `data:[{label,value}]`), progress (`value` 0-1, `text`).
+- table: `columns:["Service","Time"]`, `rows:[["api",41]]` (list of lists; all-number columns right-align). metric: `value`, `unit`, `delta`. steps: `steps:[{label, status: done|active|pending|failed, detail}]`. code: `value`, with a Copy button.
+- Layout (no `id`, hold `fields`, nest freely): `{"kind":"row","fields":[...]}` side by side (2-3, the pane is narrow); `{"kind":"card","label":"...","fields":[...]}` bordered group. `showIf` on either hides everything inside.
 
-**Live panel**: `survey show spec.json` returns at once; set `"live":true` and rewrite the file to update (batch updates, a few per task at most).
+**Show card**: `survey show spec.json` returns at once: a card with no buttons that rereads the file, so rewrite it to update (batch updates, a few per task at most). Do not run `show` again for the same card: that opens a second pane. The person closes it. Images need an absolute path or URL; write the image file before the spec that names it, and after redrawing one change the spec (a new file name is simplest) so the card rereads it.
+
+**Diagrams** (optional, needs [design-pack](https://github.com/cheahhl814/design-pack) at `~/.claude/skills/design-pack`; if it is missing, say so and use `steps` or `table`). Run its scripts directly, not through the Skill tool. Fits standard shapes (pipeline, cycle, timeline, decision tree), not arbitrary graphs; numbers go in `chart`.
+1. `cd ~/.claude/skills/design-pack && node bin/preflight.js`; on failure report it and stop.
+2. Pick a component in `features/graphics/svg-library/README.md`; copy its `svg/<name>.svg` to a temp dir (never edit the library) and edit the `<text>` labels, `<title>`, `aria-label`. The pane is narrow: titles carry the meaning, subtitles render at about 8px, so keep them few.
+3. `node bin/svg-export.js <copy.svg> --theme dark --png --out <tempdir>` (prints what it wrote; `--theme light` for a light app theme).
+4. `{"id":"d","kind":"image","label":"Flow","src":"<tempdir>/<name>-dark.png","width":500,"height":281}` (keep 16:9).
+
+**Comments**: the person can select text in your terminal and run "Comment on selection" from the command palette. It reaches you as a message starting `Comment on this selection:` with the quote as `>` lines, then their note. Treat it as feedback on that part of your output.
