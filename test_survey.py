@@ -23,4 +23,9 @@ with tempfile.TemporaryDirectory() as d:
     survey.ASSETS = os.path.join(d, "assets"); png = os.path.join(d, "a.png")
     open(png, "wb").write(b"one"); first = survey.asset(png)
     open(png, "wb").write(b"two"); assert survey.asset(png) != first
+    secret = os.path.join(d, "id_rsa"); open(secret, "wb").write(b"key")
+    link = os.path.join(d, "innocent.png"); os.symlink(secret, link)
+    for src in (secret, link):
+        try: survey.asset(src); raise AssertionError(f"copied {src}")
+        except SystemExit as e: assert e.code == 2
 print("ok")
