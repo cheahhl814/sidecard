@@ -1,13 +1,13 @@
-# survey
+# sidecard
 
 [![Type](https://img.shields.io/badge/type-Herdr%20mod-blueviolet)](#-installation)
 [![Interface](https://img.shields.io/badge/interface-CLI-blue)](#-usage)
 [![License](https://img.shields.io/badge/license-MIT-green)](#license)
 
-A form side pane for coding agents in [Herdr](https://herdr.app): the agent writes a small JSON spec and runs `survey ask spec.json`. A native form opens beside its terminal, the person fills it in, and the answers come back as JSON on stdout — a blocking ask-user built from one Herdr mod and one script, with no MCP server.
+A side pane for coding agents in [Herdr](https://herdr.app), for asking questions and for explaining results with tables, charts and diagrams. To ask, the agent writes a small JSON spec and runs `sidecard ask spec.json`. A native form opens beside its terminal, the person fills it in, and the answers come back as JSON on stdout — a blocking ask-user built from one Herdr mod and one script, with no MCP server.
 
 ```text
-agent -> survey ask spec.json -> Herdr mod pane (pages, calendar, rating, charts...) -> spec.json.result.json -> stdout
+agent -> sidecard ask spec.json -> Herdr mod pane (pages, calendar, rating, charts...) -> spec.json.result.json -> stdout
 ```
 
 ## Contents
@@ -29,21 +29,21 @@ This is an **agent-facing tool**, not a user-facing library. The recommended ins
 **Option A — give your agent this prompt (recommended):**
 
 ```text
-Install the survey mod from this repository: clone it, run ./install.sh,
+Install the sidecard mod from this repository: clone it, run ./install.sh,
 and confirm `herdr-app check` passes. Then read skill/SKILL.md to learn
-when to choose survey over your built-in ask-user prompt.
+when to choose sidecard over your built-in ask-user prompt.
 ```
 
 **Option B — manual install:**
 
 ```bash
 git clone <repository-url>
-cd survey
+cd sidecard
 ./install.sh
 ```
 
 > [!TIP]
-> `./install.sh` copies the three pieces into place — the Herdr mod, the `survey` CLI, and the agent skill — and runs `herdr-app check` to verify. The repo is the source of truth: edit here, then re-run it. Requires the Herdr desktop app and `python3`.
+> `./install.sh` copies the three pieces into place — the Herdr mod, the `sidecard` CLI, and the agent skill — and runs `herdr-app check` to verify. The repo is the source of truth: edit here, then re-run it. Requires the Herdr desktop app and `python3`.
 
 ## 💡 Usage
 
@@ -56,25 +56,25 @@ The agent chooses between its built-in ask-user and this pane by the shape of th
 "Open a live status panel for this long build and keep it updated"
 ```
 
-For one plain multiple-choice question or a permission prompt, the agent should use its built-in ask-user instead — survey is for 2+ questions (including ones the agent would otherwise type in chat), any non-choice field, content shown beside the controls, multi-tab questionnaires, or live status panels.
+For one plain multiple-choice question or a permission prompt, the agent should use its built-in ask-user instead — sidecard is for 2+ questions (including ones the agent would otherwise type in chat), any non-choice field, content shown beside the controls, multi-tab questionnaires, or live status panels.
 
 ### CLI
 
 | Command | Behaviour | Exit codes |
 |:--------|:----------|:-----------|
-| `survey ask SPEC [--timeout S]` | Copy the spec into a private (0700) temp dir, open the pane on that copy, wait, print `{action, cancelled, data}` | 0 answered · 2 bad spec · 3 timed out (pane stays open; the JSON names `result_file`) · 4 could not open |
-| `survey show SPEC` | Open a card with no buttons on SPEC itself and return immediately; rewrite the spec to update it. No answer is read back | 0 opened |
+| `sidecard ask SPEC [--timeout S]` | Copy the spec into a private (0700) temp dir, open the pane on that copy, wait, print `{action, cancelled, data}` | 0 answered · 2 bad spec · 3 timed out (pane stays open; the JSON names `result_file`) · 4 could not open |
+| `sidecard show SPEC` | Open a card with no buttons on SPEC itself and return immediately; rewrite the spec to update it. No answer is read back | 0 opened |
 
-Both commands accept the specs in [`examples/`](examples/): start with `survey ask examples/tour.json`, or `survey show examples/show.json`. `python3 test_survey.py` checks spec validation.
+Both commands accept the specs in [`examples/`](examples/): start with `sidecard ask examples/tour.json`, or `sidecard show examples/show.json`. `python3 test_sidecard.py` checks spec validation.
 
 ## 🧭 How it works
 
-1. The agent writes a JSON spec (`fields` for one form, or `pages` for Back/Next tabs) and runs `survey ask spec.json`.
+1. The agent writes a JSON spec (`fields` for one form, or `pages` for Back/Next tabs) and runs `sidecard ask spec.json`.
 2. The CLI copies the spec into a private temp dir and tells the Herdr mod to open a pane on that copy.
 3. The person fills the form and clicks Submit (or Cancel); the mod writes `spec.result.json` next to the private copy.
 4. The CLI reads the result — only if it is a regular file owned by the caller — and prints it to stdout.
 
-Image `src` values (local paths or URLs) are copied to `~/.config/herdr-app/data/survey/` and the spec is rewritten to point there.
+Image `src` values (local paths or URLs) are copied to `~/.config/herdr-app/data/sidecard/` and the spec is rewritten to point there.
 
 ## 📋 Field kinds
 
@@ -102,12 +102,12 @@ Select text in an agent's terminal, open the command palette, run **Comment on s
 ## 📁 Repository layout
 
 ```text
-survey/
-├── mods/survey/        # The Herdr mod (main.js, comment.js, mod.json)
-├── bin/survey          # The CLI (ask, show)
+sidecard/
+├── mods/sidecard/        # The Herdr mod (main.js, comment.js, mod.json)
+├── bin/sidecard          # The CLI (ask, show)
 ├── skill/SKILL.md      # Agent skill: routing rules + full field reference
 ├── examples/           # Ready-to-run specs (basic, time, tour, show)
-├── test_survey.py      # Spec validation check
+├── test_sidecard.py      # Spec validation check
 ├── install.sh          # Deploys mod + CLI + skill, runs herdr-app check
 └── README.md           # This file
 ```
@@ -115,10 +115,10 @@ survey/
 ## 🔒 Hard guarantees
 
 - **No MCP server** — the pane is driven by a plain CLI call, so the Bash result acts as a blocking ask-user in any harness that can run a command.
-- **Private result path** — `survey ask` works inside a 0700 temp dir, and reads the result only if it is a regular file owned by the caller (no symlink following).
+- **Private result path** — `sidecard ask` works inside a 0700 temp dir, and reads the result only if it is a regular file owned by the caller (no symlink following).
 - **Explicit exit contract** — answered / bad spec / timed out / could not open are distinguishable without parsing prose; a timeout leaves the pane open and names the `result_file`.
 - **Cancelled means stop** — the result JSON carries `action` and `cancelled` so the agent never proceeds on a dismissed form.
-- **Show never blocks** — `survey show` only displays; it never reads answers back.
+- **Show never blocks** — `sidecard show` only displays; it never reads answers back.
 - **Comments only reach agents** — nothing is sent unless a running agent owns that terminal, so a comment cannot run as a shell command.
 
 ## ⚠️ Known limits

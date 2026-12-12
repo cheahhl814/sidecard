@@ -1,6 +1,0 @@
-{
-  "place": "none",
-  "title": "Survey",
-  "palette": [{ "title": "Comment on selection", "command": "mod.open", "args": { "name": "survey" }, "words": "comment quote send agent survey" }],
-  "overlay": { "kind": "dialog", "width": 460, "height": 0.6 }
-}

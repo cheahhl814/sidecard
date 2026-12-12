@@ -60,7 +60,7 @@ export function renderComment(c, cx) {
   const t = theme();
   const btn = (id, label, on, primary) => div().id(id).px(12).py(5).rounded(6).border_1().border_color(primary ? t.accent : t.border).text_size(12)
     .cursor_pointer().hover((x) => x.bg(t.hover)).on_click(on).child(label);
-  const root = v_flex().id("survey-comment").size_full().p(14).gap(10).bg(t.background).text_color(t.foreground)
+  const root = v_flex().id("sidecard-comment").size_full().p(14).gap(10).bg(t.background).text_color(t.foreground)
     .child(div().font_semibold().text_size(13).child("Comment on selection"));
   if (!c.quote) return root.child(div().text_size(12).whitespace_normal().child("Select text in an agent's terminal, then open this again."))
     .child(h_flex().child(btn("close", "Close", () => closeOverlay(props().overlay))));

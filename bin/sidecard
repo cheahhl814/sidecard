@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""survey ask SPEC.json [--timeout S]  open a form pane beside the focused pane; print the answers as JSON.
-survey show SPEC.json                  open a live card (no buttons) and return; rewrite SPEC.json to update it.
+"""sidecard ask SPEC.json [--timeout S]  open a form pane beside the focused pane; print the answers as JSON.
+sidecard show SPEC.json                  open a live card (no buttons) and return; rewrite SPEC.json to update it.
 Exit: 0 answered, 2 bad spec, 3 timed out (pane stays open; the JSON names result_file, in a private temp dir), 4 could not open."""
 import json, os, subprocess, sys, time
 
 import hashlib, shutil, stat, tempfile, urllib.request
 KINDS = {"choice", "multi", "dropdown", "image_choice", "text", "textarea", "number", "checkbox", "rating", "scale", "slider", "date", "time", "datetime",
          "ranking", "grid", "info", "section", "image", "chart", "progress",
-         "table", "metric", "steps", "code", "row", "card"}  # keep in sync with mods/survey/main.js
+         "table", "metric", "steps", "code", "row", "card"}  # keep in sync with mods/sidecard/main.js
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"}
 MAX_IMAGE = 20 * 1024 * 1024
 CONTAINERS = {"row", "card"}  # layout only: hold "fields", need no id
 WITH_OPTIONS = {"choice", "multi", "dropdown", "image_choice", "ranking"}
-ASSETS = os.path.expanduser("~/.config/herdr-app/data/survey")  # the mod loads images relative to ~/.config/herdr-app
+ASSETS = os.path.expanduser("~/.config/herdr-app/data/sidecard")  # the mod loads images relative to ~/.config/herdr-app
 
 def bad(msg):
     print(json.dumps({"error": msg})); sys.exit(2)
@@ -50,7 +50,7 @@ def check(spec):
 def asset(src):
     """Copy a local file or download a URL into the mod's asset folder; return the app-relative path.
     The name comes from the content, so an image redrawn at the same path never shows a stale copy."""
-    if src.startswith("data/survey/"): return src
+    if src.startswith("data/sidecard/"): return src
     url = src.startswith(("http://", "https://"))
     # A spec can name any path, so copy images only: never a key or a config file (realpath: a symlink can't rename one).
     if not url and os.path.splitext(os.path.realpath(os.path.expanduser(src)))[1].lower() not in IMAGE_EXT: bad(f"not an image file: {src}")
@@ -61,7 +61,7 @@ def asset(src):
         name = hashlib.sha1(data).hexdigest()[:16] + (os.path.splitext(src.split("?")[0])[1].lower() or ".png")
         with open(os.path.join(ASSETS, name), "wb") as out: out.write(data)
     except Exception as e: bad(f"cannot load image {src}: {e}")
-    return "data/survey/" + name
+    return "data/sidecard/" + name
 
 def sources(spec):
     """(holder, key) for every image path in the spec."""
@@ -79,7 +79,7 @@ def localize(path, spec):
 
 def open_pane(path, show=False):
     props = json.dumps({"spec": path, "show": show})
-    r = subprocess.run(["herdr-app", "do", "pane.split", "--direction", "right", "--mod", "survey", "--props", props], capture_output=True, text=True)
+    r = subprocess.run(["herdr-app", "do", "pane.split", "--direction", "right", "--mod", "sidecard", "--props", props], capture_output=True, text=True)
     if r.returncode: print(json.dumps({"error": "could not open pane", "detail": (r.stdout + r.stderr).strip()[-300:]})); sys.exit(4)
 
 def read_result(result):
@@ -105,11 +105,11 @@ def main(a):
         st = os.stat(path)
         if st.st_uid != os.getuid() or st.st_mode & stat.S_IWOTH: bad("show needs a spec file that you own and others cannot write")
         for holder, key in sources(spec):
-            if not holder[key].startswith(("/", "~", "http://", "https://", "data/survey/")): bad(f"show needs an absolute image path or URL, got {holder[key]}")
+            if not holder[key].startswith(("/", "~", "http://", "https://", "data/sidecard/")): bad(f"show needs an absolute image path or URL, got {holder[key]}")
             asset(holder[key])
         open_pane(path, show=True); print(json.dumps({"opened": path})); return
     # ask: a private 0700 directory per call, so nobody else can plant, swap or read the spec or the answer
-    work = tempfile.mkdtemp(prefix="survey-"); priv = os.path.join(work, "spec.json")
+    work = tempfile.mkdtemp(prefix="sidecard-"); priv = os.path.join(work, "spec.json")
     json.dump(spec, open(priv, "w"), indent=1); localize(priv, spec)
     result = priv + ".result.json"
     open_pane(priv)

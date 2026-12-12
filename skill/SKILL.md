@@ -1,18 +1,18 @@
 ---
-name: survey
-description: Open a form or live status panel in a Herdr side pane instead of AskUserQuestion or typing questions in your reply. Use when you need 2+ answers at once (including whenever you are about to type two or more questions in chat), any date/time/number/rating/free-text/checkbox answer, a decision that needs a diff/plan/table/chart/image shown beside the controls, a multi-tab questionnaire, custom decision buttons, or a status card (table, metrics, steps, code to copy, progress) that updates while you keep working. For one plain multiple-choice question or a permission prompt, use AskUserQuestion (or the normal prompt) instead.
+name: sidecard
+description: Ask the user questions, or explain results with tables, charts and diagrams, in a card beside the terminal (Herdr side pane). Use when about to type two or more questions in chat; for any date, time, number, rating, free-text or checkbox answer; when a decision needs a diff, plan, table, chart or image shown beside the controls; or when an answer is complicated enough to be clearer as a table, metrics, steps, chart or diagram than as chat text, including a status card that updates while you keep working. For one plain multiple-choice question or a permission prompt, use AskUserQuestion (or the normal prompt) instead.
 ---
 
-# survey (Herdr side pane)
+# sidecard (Herdr side pane)
 
-Only works inside Herdr. `survey` is on PATH; if the command is missing, fall back to AskUserQuestion.
+Only works inside Herdr. `sidecard` is on PATH; if the command is missing, fall back to AskUserQuestion.
 
 **Choose the tool**
-- One question, 2-4 options, nothing else -> AskUserQuestion. Permissions -> normal prompt. Never use survey for these.
-- 2+ questions (including ones you would otherwise type in your reply), any non-choice field, content to read before deciding, or several tabs -> `survey ask`.
-- Information only (status, results table, long-task progress) -> `survey show`; it does not block.
+- One question, 2-4 options, nothing else -> AskUserQuestion. Permissions -> normal prompt. Never use sidecard for these.
+- 2+ questions (including ones you would otherwise type in your reply), any non-choice field, content to read before deciding, or several tabs -> `sidecard ask`.
+- Information only (status, results table, long-task progress) -> `sidecard show`; it does not block.
 
-**Blocking form**: write the spec, then `survey ask /tmp/<name>.json [--timeout 110]` (prints JSON).
+**Blocking form**: write the spec, then `sidecard ask /tmp/<name>.json [--timeout 110]` (prints JSON).
 ```json
 {"title":"Deploy","fields":[
  {"id":"target","kind":"choice","label":"Target","required":true,"other":true,
@@ -36,7 +36,7 @@ Exit 2 = bad spec (message says why); fix and retry.
 - table: `columns:["Service","Time"]`, `rows:[["api",41]]` (list of lists; all-number columns right-align). metric: `value`, `unit`, `delta`. steps: `steps:[{label, status: done|active|pending|failed, detail}]`. code: `value`, with a Copy button.
 - Layout (no `id`, hold `fields`, nest freely): `{"kind":"row","fields":[...]}` side by side (2-3, the pane is narrow); `{"kind":"card","label":"...","fields":[...]}` bordered group. `showIf` on either hides everything inside.
 
-**Show card**: `survey show spec.json` returns at once: a card with no buttons that rereads the file, so rewrite it to update (batch updates, a few per task at most). Do not run `show` again for the same card: that opens a second pane. The person closes it. Images need an absolute path or URL; write the image file before the spec that names it, and after redrawing one change the spec (a new file name is simplest) so the card rereads it.
+**Show card**: `sidecard show spec.json` returns at once: a card with no buttons that rereads the file, so rewrite it to update (batch updates, a few per task at most). Do not run `show` again for the same card: that opens a second pane. The person closes it. Images need an absolute path or URL; write the image file before the spec that names it, and after redrawing one change the spec (a new file name is simplest) so the card rereads it.
 
 **Diagrams** (optional, needs [design-pack](https://github.com/cheahhl814/design-pack) at `~/.claude/skills/design-pack`; if it is missing, say so and use `steps` or `table`). Run its scripts directly, not through the Skill tool. Fits standard shapes (pipeline, cycle, timeline, decision tree), not arbitrary graphs; numbers go in `chart`.
 1. `cd ~/.claude/skills/design-pack && node bin/preflight.js`; on failure report it and stop.

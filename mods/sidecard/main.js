@@ -1,6 +1,6 @@
-// Survey: a form pane an agent fires from the shell (`survey ask spec.json`). Props: { spec: "/abs/spec.json" }.
+// Sidecard: a form pane an agent fires from the shell (`sidecard ask spec.json`). Props: { spec: "/abs/spec.json" }.
 // Spec: { title, description?, fields | pages:[{title, fields}], actions?, live? }. Answers -> <spec>.result.json { action, cancelled, data }.
-// Field kinds are listed in KINDS; every field may carry `showIf: {id, equals | in | not}` and `required`. See ~/.claude/skills/survey/SKILL.md.
+// Field kinds are listed in KINDS; every field may carry `showIf: {id, equals | in | not}` and `required`. See ~/.claude/skills/sidecard/SKILL.md.
 import { View, div, image, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, CalendarState, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { theme, props, readTextFile, writeTextFile, run, checking, settings, exec, home } from "herdr";
@@ -22,7 +22,7 @@ const nodes = (list) => list.flatMap((f) => (CONTAINERS.has(f.kind) ? [f, ...nod
 // Leaf fields only. `_up` collects the containers' showIf, so hiding a card hides (and drops) what is in it.
 const leaves = (list, up) => list.flatMap((f) => { if (CONTAINERS.has(f.kind)) return leaves(f.fields ?? [], f.showIf ? [...up, f.showIf] : up); f._up = up; return [f]; });
 export const allFields = (s) => leaves(top(s), []);
-// Returns an error string, or null. The survey script repeats these rules.
+// Returns an error string, or null. The sidecard script repeats these rules.
 export const validate = (s) => {
   if (!s || typeof s !== "object" || !(Array.isArray(s.fields) || Array.isArray(s.pages))) return "spec needs fields or pages";
   if (s.pages && s.pages.some((p) => !Array.isArray(p.fields))) return "every page needs a fields array";
@@ -61,7 +61,7 @@ const FIXTURE = { title: "Check", pages: [{ title: "P1", fields: [
       { id: "st", kind: "steps", steps: [{ label: "a", status: "done", detail: "d" }, { label: "b" }] }] },
     { id: "tb", kind: "table", label: "T", columns: ["a", "b"], rows: [["x", 1], ["y", 2]] }, { id: "cd", kind: "code", label: "Code", value: "one\ntwo" }] }] };
 
-export default class Survey extends View {
+export default class Sidecard extends View {
   init(p, cx) {
     this.path = p?.spec ?? props()?.spec; this.show = Boolean(p?.show ?? props()?.show);
     // Opened without a spec (the "Comment on selection" palette entry): comment mode.
@@ -94,9 +94,9 @@ export default class Survey extends View {
   async localize(s) {
     let err = "";
     const fix = async (holder, key) => {
-      if (!holder[key] || String(holder[key]).startsWith("data/survey/")) return;
+      if (!holder[key] || String(holder[key]).startsWith("data/sidecard/")) return;
       try {
-        const r = await exec(`${home()}/.local/bin/survey`, ["asset", holder[key]]);
+        const r = await exec(`${home()}/.local/bin/sidecard`, ["asset", holder[key]]);
         if (r.code !== 0) throw new Error(r.stdout || r.stderr);
         holder[key] = r.stdout.trim();
       } catch (e) { err = `Cannot load image ${holder[key]}: ${String(e?.message ?? e).trim()}`; }
@@ -374,9 +374,9 @@ export default class Survey extends View {
     const fields = s ? (pg ? pg.fields : s.fields).filter((f) => this.shown(f, vals)) : []; // top level; containers filter their own
     const last = !pages || this.page >= pages.length - 1;
     const acts = s ? (s.actions ?? (this.show || (s.live && !allFields(s).some((f) => !DISPLAY.has(f.kind))) ? [] : ACTIONS)) : [];
-    return v_flex().id("survey").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
+    return v_flex().id("sidecard").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(14).items_center().border_b(1).border_color(t.border)
-        .child(div().flex_1().min_w(0).truncate().font_semibold().child(s?.title ?? "Survey"))
+        .child(div().flex_1().min_w(0).truncate().font_semibold().child(s?.title ?? "Sidecard"))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(this.done ?? (this.show || s?.live ? "live" : pages ? `${this.page + 1} / ${pages.length}` : ""))))
       .when(Boolean(pages), (x) => x.child(h_flex().flex_none().gap(6).px(14).pt(8).flex_wrap().children(pages.map((p, i) => chip(`tab-${i}`, p.title ?? `Page ${i + 1}`, i === this.page, (_e, cx) => { this.page = i; this.dd = null; cx.notify(); })))))
       .child(v_flex().id("sv-scroll").flex_1().min_h(0).overflow_y_scrollbar().p(14).gap(16)
