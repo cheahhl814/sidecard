@@ -65,7 +65,7 @@ For one plain multiple-choice question or a permission prompt, the agent should 
 | `sidecard ask SPEC [--timeout S]` | Copy the spec into a private (0700) temp dir, open the pane on that copy, wait, print `{action, cancelled, data}` | 0 answered · 2 bad spec · 3 timed out (pane stays open; the JSON names `result_file`) · 4 could not open |
 | `sidecard show SPEC` | Open a card with no buttons on SPEC itself and return immediately; rewrite the spec to update it. No answer is read back | 0 opened |
 
-Both commands accept the specs in [`examples/`](examples/): start with `sidecard ask examples/tour.json`, or `sidecard show examples/show.json`. `python3 test_sidecard.py` checks spec validation.
+Both commands accept the specs in [`examples/`](examples/): start with `sidecard ask examples/tour.json`, or `sidecard show examples/show.json`; `sidecard ask examples/decide.json` (run from the repository root) shows images, image choices and custom buttons. `python3 test_sidecard.py` checks spec validation.
 
 ## 🧭 How it works
 
@@ -106,7 +106,7 @@ sidecard/
 ├── mods/sidecard/        # The Herdr mod (main.js, comment.js, mod.json)
 ├── bin/sidecard          # The CLI (ask, show)
 ├── skill/SKILL.md      # Agent skill: routing rules + full field reference
-├── examples/           # Ready-to-run specs (basic, time, tour, show)
+├── examples/           # Ready-to-run specs (basic, tour, show, decide)
 ├── test_sidecard.py      # Spec validation check
 ├── install.sh          # Deploys mod + CLI + skill, runs herdr-app check
 └── README.md           # This file

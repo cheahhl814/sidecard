@@ -9,7 +9,9 @@ def rejected(*fields):
     except SystemExit as e: return e.code == 2
     return False
 
-for path in glob.glob("examples/*.json"): sidecard.check(json.load(open(path)))
+for path in glob.glob("examples/*.json"):
+    spec = json.load(open(path)); sidecard.check(spec)
+    for holder, key in sidecard.sources(spec): assert glob.glob(holder[key]), (path, holder[key])
 nested = {"kind": "row", "fields": [{"kind": "card", "fields": [{"id": "a", "kind": "text"}]}]}
 assert [f.get("id") for f in sidecard.fields({"fields": [nested]}) if f["kind"] == "text"] == ["a"]
 assert rejected({"kind": "card"}), "container without fields"

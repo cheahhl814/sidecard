@@ -1,0 +1,14 @@
+{"title": "Build, partner or buy?",
+ "description": "Images, image choices and custom buttons. Run from the repository root.",
+ "fields": [
+  {"id": "tree", "kind": "image", "label": "How the options branch", "src": "examples/img/decision-tree.png", "width": 500, "height": 281},
+  {"id": "view", "kind": "image_choice", "label": "Which view should the plan use?", "required": true, "options": [
+   {"label": "Pipeline", "image": "examples/img/flow-pipeline.png"},
+   {"label": "Cycle", "image": "examples/img/cycle-loop.png"}]},
+  {"id": "note", "kind": "textarea", "label": "Anything to change?"}
+ ],
+ "actions": [
+  {"id": "approve", "label": "Approve", "primary": true},
+  {"id": "revise", "label": "Ask for changes"},
+  {"id": "cancel", "label": "Cancel"}
+ ]}
