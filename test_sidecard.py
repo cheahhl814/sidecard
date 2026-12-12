@@ -21,11 +21,14 @@ assert not rejected({"id": "m", "kind": "metric", "value": 0}), "zero is a value
 import tempfile, os
 with tempfile.TemporaryDirectory() as d:
     sidecard.ASSETS = os.path.join(d, "assets"); png = os.path.join(d, "a.png")
-    open(png, "wb").write(b"one"); first = sidecard.asset(png)
-    open(png, "wb").write(b"two"); assert sidecard.asset(png) != first
+    open(png, "wb").write(b"\x89PNG one"); first = sidecard.asset(png)
+    open(png, "wb").write(b"\x89PNG two"); assert sidecard.asset(png) != first
     secret = os.path.join(d, "id_rsa"); open(secret, "wb").write(b"key")
     link = os.path.join(d, "innocent.png"); os.symlink(secret, link)
     for src in (secret, link):
         try: sidecard.asset(src); raise AssertionError(f"copied {src}")
         except SystemExit as e: assert e.code == 2
+    fake = os.path.join(d, "fake.png"); open(fake, "wb").write(b"key")
+    try: sidecard.asset(fake); raise AssertionError("copied non-image data")
+    except SystemExit as e: assert e.code == 2
 print("ok")

@@ -47,6 +47,11 @@ def check(spec):
         if k == "steps" and not f.get("steps"): bad(f"field {i}: steps required, [{{label, status}}]")
         if k in ("metric", "code") and f.get("value") is None: bad(f"field {i}: value required")
 
+def is_image(data):
+    if data.startswith((b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"BM")) or (data[:4] == b"RIFF" and data[8:12] == b"WEBP"): return True
+    head = data[:4096].lstrip(b"\xef\xbb\xbf \t\r\n")
+    return head.startswith(b"<") and b"<svg" in head
+
 def asset(src):
     """Copy a local file or download a URL into the mod's asset folder; return the app-relative path.
     The name comes from the content, so an image redrawn at the same path never shows a stale copy."""
@@ -57,6 +62,7 @@ def asset(src):
     try:
         with (urllib.request.urlopen(src, timeout=15) if url else open(os.path.expanduser(src), "rb")) as r: data = r.read(MAX_IMAGE + 1)
         if len(data) > MAX_IMAGE: raise ValueError("larger than 20 MB")
+        if not is_image(data): raise ValueError("not image data")  # checks what was read, whatever the path now names
         os.makedirs(ASSETS, exist_ok=True)
         name = hashlib.sha1(data).hexdigest()[:16] + (os.path.splitext(src.split("?")[0])[1].lower() or ".png")
         with open(os.path.join(ASSETS, name), "wb") as out: out.write(data)
@@ -102,8 +108,12 @@ def main(a):
     if a[0] == "show":  # live panel: the agent keeps rewriting `path`, so the mod reads it directly; no answer is read back
         # The mod resolves images on every reread, so the agent's file is never rewritten; here they are only checked.
         # The card rereads this file and acts on it, so nobody else may be able to write it.
-        st = os.stat(path)
-        if st.st_uid != os.getuid() or st.st_mode & stat.S_IWOTH: bad("show needs a spec file that you own and others cannot write")
+        path = os.path.realpath(path)  # open the card on the file checked here, not on a link that can be repointed
+        st, parent = os.stat(path), os.stat(os.path.dirname(path))
+        # group write is normal with umask 002 when the group is your own; a shared folder needs the sticky bit (as /tmp has)
+        shared = st.st_mode & stat.S_IWOTH or (st.st_mode & stat.S_IWGRP and st.st_gid != os.getgid())
+        replaceable = parent.st_mode & stat.S_IWOTH and not parent.st_mode & stat.S_ISVTX
+        if st.st_uid != os.getuid() or shared or replaceable: bad("show needs a spec file that you own and others cannot write or replace")
         for holder, key in sources(spec):
             if not holder[key].startswith(("/", "~", "http://", "https://", "data/sidecard/")): bad(f"show needs an absolute image path or URL, got {holder[key]}")
             asset(holder[key])
