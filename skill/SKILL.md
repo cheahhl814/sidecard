@@ -1,6 +1,6 @@
 ---
 name: sidecard
-description: Ask the user questions, or explain results with tables, charts and diagrams, in a card beside the terminal (Herdr side pane). Use when about to type two or more questions in chat; for any date, time, number, rating, free-text or checkbox answer; when a decision needs a diff, plan, table, chart or image shown beside the controls; or when an answer is complicated enough to be clearer as a table, metrics, steps, chart or diagram than as chat text, including a status card that updates while you keep working. For one plain multiple-choice question or a permission prompt, use AskUserQuestion (or the normal prompt) instead.
+description: Ask the user questions, or explain results with tables, charts and diagrams, in a card beside the terminal (Herdr side pane).
 ---
 
 # sidecard (Herdr side pane)
