@@ -12,7 +12,7 @@ Only works inside Herdr. `sidecard` is on PATH; if the command is missing, fall 
 - 2+ questions (including ones you would otherwise type in your reply), any non-choice field, content to read before deciding, or several tabs -> `sidecard ask`.
 - Information only (status, results table, long-task progress) -> `sidecard show`; it does not block.
 
-**Blocking form**: write the spec, then `sidecard ask /tmp/<name>.json [--timeout 110]` (prints JSON).
+**Blocking form**: write the spec, then `sidecard ask /tmp/<name>.json` (prints JSON). It waits as long as the person needs, so run it with Bash `run_in_background: true` (a foreground call is cut off at 2-10 min) and read the output when notified. Add `--timeout S` only if you must stop waiting.
 ```json
 {"title":"Deploy","fields":[
  {"id":"target","kind":"choice","label":"Target","required":true,"other":true,
@@ -21,7 +21,7 @@ Only works inside Herdr. `sidecard` is on PATH; if the command is missing, fall 
 ```
 Use `"pages":[{"title":"A","fields":[...]}, ...]` instead of `fields` for tabs (Back/Next, Submit on the last).
 Result: `{"action":"submit|cancel","cancelled":bool,"data":{<id>:value}}`. Cancelled -> do not proceed.
-Exit 3 = timed out; the pane stays open and the JSON gives `result_file` (a private temp path); tell the person, read it later.
+Exit 3 = timed out (only with `--timeout`); the pane stays open and the JSON gives `result_file` (a private temp path); tell the person, read it later.
 Exit 2 = bad spec (message says why); fix and retry.
 
 **Custom buttons** (`actions`, replaces Submit/Cancel): top-level `"actions":[{"id":"deploy","label":"Deploy now","primary":true},{"id":"later","label":"Later"},{"id":"cancel","label":"Cancel"}]`. The clicked id comes back as `action`. Only the id `cancel` sets `cancelled:true` and skips validation, so keep one. Primary buttons show only on the last page. Never pass `[]` to `ask`: nothing could answer it.
@@ -32,8 +32,9 @@ Exit 2 = bad spec (message says why); fix and retry.
 - rating (`max`, default 5), scale (`min`,`max`,`minLabel`,`maxLabel`), slider (`min`,`max`,`step`): numbers.
 - date -> "YYYY-MM-DD"; time -> "HH:MM" 24h (`format:"12"|"24"` for what the person sees, `minuteStep`); datetime -> "YYYY-MM-DD HH:MM".
 - grid: `rows`, `cols` -> `{row: col}`.
-- Display only (no answer): info (`value`), section, image (`src` local path or URL, `width`,`height`), chart (`type` bar|hbar|stack|line|pie, `data:[{label,value}]`), progress (`value` 0-1, `text`).
+- Display text is selectable and copyable. Display only (no answer): info (`value`), section, image (`src` local path or URL, `width`,`height`), chart (`type` bar|hbar|stack|line|pie, `data:[{label,value}]`), progress (`value` 0-1, `text`).
 - table: `columns:["Service","Time"]`, `rows:[["api",41]]` (list of lists; all-number columns right-align). metric: `value`, `unit`, `delta`. steps: `steps:[{label, status: done|active|pending|failed, detail}]`. code: `value`, with a Copy button.
+- map: `center` (address or "lat,lng") and/or `markers:["addr",...]`, `zoom` (default 14), `width` (max about 260 in the pane), `height`. OpenStreetMap, no key: drag, scroll/+/- zoom, click drops a pin, "Open in OpenStreetMap" button. In `ask` the answer is `[{lat,lng},...]` (your `markers` plus pins the person added); `show` returns nothing.
 - Layout (no `id`, hold `fields`, nest freely): `{"kind":"row","fields":[...]}` side by side (2-3, the pane is narrow); `{"kind":"card","label":"...","fields":[...]}` bordered group. `showIf` on either hides everything inside.
 
 **Show card**: `sidecard show spec.json` returns at once: a card with no buttons that rereads the file, so rewrite it to update (batch updates, a few per task at most). Do not run `show` again for the same card: that opens a second pane. The person closes it. Images need an absolute path or URL; write the image file before the spec that names it, and after redrawing one change the spec (a new file name is simplest) so the card rereads it.

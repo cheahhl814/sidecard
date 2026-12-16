@@ -2,11 +2,11 @@
 // Spec: { title, description?, fields | pages:[{title, fields}], actions?, live? }. Answers -> <spec>.result.json { action, cancelled, data }.
 // Field kinds are listed in KINDS; every field may carry `showIf: {id, equals | in | not}` and `required`. See ~/.claude/skills/sidecard/SKILL.md.
 import { View, div, image, PathBuilder } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, CalendarState, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
+import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, CalendarState, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { theme, props, readTextFile, writeTextFile, run, checking, settings, exec, home } from "herdr";
 import { startComment, renderComment } from "./comment.js";
 
-export const KINDS = ["choice", "multi", "dropdown", "image_choice", "text", "textarea", "number", "checkbox", "rating", "scale", "slider", "date", "time", "datetime", "ranking", "grid", "info", "section", "image", "chart", "progress", "table", "metric", "steps", "code", "row", "card"];
+export const KINDS = ["choice", "multi", "dropdown", "image_choice", "text", "textarea", "number", "checkbox", "rating", "scale", "slider", "date", "time", "datetime", "ranking", "grid", "info", "section", "image", "chart", "progress", "table", "metric", "steps", "code", "map", "row", "card"];
 const DISPLAY = new Set(["info", "section", "image", "chart", "progress", "table", "metric", "steps", "code"]);
 const CONTAINERS = new Set(["row", "card"]); // layout only: hold `fields`, have no answer
 const STEP = { done: ["✓", "#6fcf97"], active: ["●", "#5b7bf0"], pending: ["○", null], failed: ["✗", "#e06c75"] };
@@ -15,6 +15,9 @@ const ACTIONS = [{ id: "submit", label: "Submit", primary: true }, { id: "cancel
 const PALETTE = ["#5b7bf0", "#6fcf97", "#e5c07b", "#e06c75", "#c678dd", "#56b6c2"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+// Web-mercator: lat/lng <-> OSM tile coordinates at zoom z (one tile = 256px)
+const proj = (lat, lng, z) => [((lng + 180) / 360) * 2 ** z, ((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * 2 ** z];
+const unproj = (x, y, z) => [(Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 2 ** z))) * 180) / Math.PI, (x / 2 ** z) * 360 - 180];
 const pad = (n) => String(n).padStart(2, "0");
 
 const top = (s) => (s.pages ? s.pages.flatMap((p) => p.fields ?? []) : s.fields ?? []);
@@ -37,6 +40,7 @@ export const validate = (s) => {
     if (f.kind === "chart" && !(f.data?.length)) return `field ${f.id}: data required ([{label,value}])`;
     if (f.kind === "image" && !f.src) return `field ${f.id}: src required`;
     if (f.kind === "table" && !(f.columns?.length && Array.isArray(f.rows) && f.rows.every(Array.isArray))) return `field ${f.id}: columns and rows (a list of lists) required`;
+    if (f.kind === "map" && !(f.center || f.markers?.length)) return `field ${f.id}: center or markers required`;
     if (f.kind === "steps" && !(Array.isArray(f.steps) && f.steps.length)) return `field ${f.id}: steps required ([{label,status}])`;
     if ((f.kind === "metric" || f.kind === "code") && f.value == null) return `field ${f.id}: value required`;
   }
@@ -68,7 +72,7 @@ export default class Sidecard extends View {
     this.comment = !this.path && !checking() ? startComment() : null;
     if (this.comment) return;
     this.made = new Set(); this.spec = null; this.err = ""; this.done = null; this.raw = null; this.page = 0; this.dd = null;
-    this.pick = {}; this.other = {}; this.text = {}; this.val = {}; this.cal = {}; this.sl = {}; this.tm = {};
+    this.mp = {}; this.pick = {}; this.other = {}; this.text = {}; this.val = {}; this.cal = {}; this.sl = {}; this.tm = {};
     if (checking()) { this.spec = { ...FIXTURE, pages: [{ title: "All", fields: allFields(FIXTURE) }, { title: "Two", fields: [] }] }; this.build(); return; }
     this.load(cx);
     cx.timer.every(1500, (cx) => { if ((this.show || this.spec?.live) && !this.done) this.load(cx); });
@@ -102,6 +106,16 @@ export default class Sidecard extends View {
       } catch (e) { err = `Cannot load image ${holder[key]}: ${String(e?.message ?? e).trim()}`; }
     };
     for (const f of allFields(s)) {
+      if (f.kind === "map") {
+        if (!this.mp[f.id]) try {
+          const places = [f.center ?? f.markers[0], ...(f.markers ?? [])].map((m) => typeof m === "string" ? m : m.at);
+          const r = await exec(`${home()}/.local/bin/sidecard`, ["geo", JSON.stringify(places)]);
+          if (r.code !== 0) throw new Error(r.stdout || r.stderr);
+          const [[lat, lng], ...pins] = JSON.parse(r.stdout), z = f.zoom ?? 14, [x, y] = proj(lat, lng, z);
+          this.mp[f.id] = { x, y, z, pins: f.markers ? pins : [], tiles: {}, wait: new Set(), drag: null, moved: false, last: 0 };
+        } catch (e) { err = `Cannot load map: ${String(e?.message ?? e).trim()}`; }
+        continue;
+      }
       await fix(f, "src");
       for (const o of f.options ?? []) if (typeof o === "object") await fix(o, "image");
     }
@@ -159,6 +173,7 @@ export default class Sidecard extends View {
       case "date": return this.cal[f.id].value() ?? null;
       case "time": return this.timeStr(f.id);
       case "datetime": { const d = this.cal[f.id].value(), tt = this.timeStr(f.id); return d && tt ? `${d} ${tt}` : d ?? null; }
+      case "map": return (this.mp[f.id]?.pins ?? []).map(([lat, lng]) => ({ lat: +lat.toFixed(6), lng: +lng.toFixed(6) }));
       default: return this.val[f.id];
     }
   }
@@ -213,7 +228,11 @@ export default class Sidecard extends View {
       .text_color(on ? t.background : t.foreground).text_size(11.5).cursor_pointer().when(Boolean(w), (x) => x.w(w).text_center()).on_click(click).child(label);
     const dot = (on, multi) => div().flex_none().w(14).h(14).rounded(multi ? 3 : 7).border_2().border_color(on ? t.accent : t.dim).bg(on ? t.accent : t.background);
     const box = (st, Cmp) => Cmp.new(st).px(8).py(5).rounded(6).border_1().border_color(t.border).text_size(12).text_color(t.foreground);
-    const sub = (txt) => div().text_size(11).text_color(t.dim).child(txt);
+    // read-only text is a selectable TextView so it can be selected and copied; ids only need to be unique within a render
+    let tn = 0;
+    const esc = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>").replace(/ {2}/g, "&nbsp; ");
+    const sel = (x) => TextView.html(`t${tn++}`, esc(x)).selectable(true);
+    const sub = (txt) => div().text_size(11).text_color(t.dim).child(sel(txt));
 
     const calendar = (f) => {
       const c = this.cal[f.id], grid = c.month_days()[0], sel = c.value();
@@ -295,8 +314,49 @@ export default class Sidecard extends View {
     const table = (f) => {
       const numeric = f.columns.map((_, i) => f.rows.length > 0 && f.rows.every((r) => typeof r[i] === "number"));
       const line = (cells, head) => h_flex().items_start().when(head, (x) => x.bg(t.hover)).when(!head, (x) => x.border_t(1).border_color(t.border))
-        .children(f.columns.map((_, i) => div().flex_1().min_w(0).px(8).py(4).text_size(11.5).whitespace_normal().when(head, (x) => x.font_semibold()).when(numeric[i], (x) => x.text_right()).child(String(cells[i] ?? ""))));
+        .children(f.columns.map((_, i) => div().flex_1().min_w(0).px(8).py(4).text_size(11.5).whitespace_normal().when(head, (x) => x.font_semibold()).when(numeric[i], (x) => x.text_right()).child(sel(cells[i] ?? ""))));
       return v_flex().rounded(6).border_1().border_color(t.border).overflow_hidden().child(line(f.columns, true)).children(f.rows.map((r) => line(r, false)));
+    };
+
+    // Draggable, zoomable OpenStreetMap: tiles are fetched by `sidecard tiles` and laid out as absolutely placed images.
+    const map = (f) => {
+      const m = this.mp[f.id]; if (!m) return [sub("Loading map…")];
+      const w = f.width ?? 360, h = f.height ?? 240, x0 = m.x - w / 512, y0 = m.y - h / 512, n = 2 ** m.z;
+      const [tx0, tx1, ty0, ty1] = [Math.floor(x0), Math.floor(x0 + w / 256), Math.max(0, Math.floor(y0)), Math.min(n - 1, Math.floor(y0 + h / 256))];
+      const need = [];
+      for (let x = tx0; x <= tx1; x++) for (let y = ty0; y <= ty1; y++) if (!m.tiles[`${m.z}/${x}/${y}`] && !m.wait.has(`${m.z}/${x}/${y}`)) need.push(`${m.z}/${x}/${y}`);
+      if (need.length) { need.forEach((k) => m.wait.add(k)); const z = m.z;
+        cx.spawn(async (cx) => {
+          const r = await exec(`${home()}/.local/bin/sidecard`, ["tiles", String(z), String(tx0), String(tx1), String(ty0), String(ty1)]).catch(() => null);
+          try { Object.assign(m.tiles, JSON.parse(r?.stdout || "{}")); } catch {}
+          cx.notify();
+        }); }
+      const tiles = [];
+      for (let x = tx0; x <= tx1; x++) for (let y = ty0; y <= ty1; y++) { const p = m.tiles[`${m.z}/${x}/${y}`];
+        tiles.push(div().absolute().left((x - x0) * 256).top((y - y0) * 256).w(256).h(256).when(Boolean(p), (d) => d.child(image(p).w(256).h(256)))); }
+      const zoom = (d, at) => { const z = Math.max(2, Math.min(18, m.z + d)); if (z === m.z) return; const k = 2 ** (z - m.z); m.x *= k; m.y *= k; m.z = z; };
+      const where = () => { const [lat, lng] = unproj(m.x, m.y, m.z); return [lat, lng]; };
+      const surface = div().id(`map-${f.id}`).relative().w(w).h(h).overflow_hidden().rounded(6).bg("#ddd").cursor_pointer()
+        .on_mouse_down("left", (e) => { m.drag = { px: e.position.x, py: e.position.y, x: m.x, y: m.y, at: e.local_position }; m.moved = false; })
+        .on_mouse_move((e, cx) => { if (!m.drag) return; if (e.pressed_button !== "left") { m.drag = null; return; }
+          const dx = e.position.x - m.drag.px, dy = e.position.y - m.drag.py;
+          if (Math.abs(dx) + Math.abs(dy) > 4) m.moved = true; if (m.moved) { m.x = m.drag.x - dx / 256; m.y = m.drag.y - dy / 256; cx.notify(); } })
+        .on_mouse_up("left", (e, cx) => { const at = m.drag?.at ?? e.local_position;
+          if (m.drag && !m.moved && at) { const [lat, lng] = unproj(x0 + at.x / 256, y0 + at.y / 256, m.z); m.pins.push([lat, lng]); }
+          m.drag = null; cx.notify(); })
+        .on_scroll_wheel((e, cx) => { const now = Date.now(); if (now - m.last < 250 || !e.delta.y) return; m.last = now; zoom(e.delta.y < 0 ? 1 : -1); cx.notify(); })
+        .children(tiles)
+        .children(m.pins.map(([lat, lng], i) => { const [px, py] = proj(lat, lng, m.z);
+          return div().id(`pin-${f.id}-${i}`).absolute().left((px - x0) * 256 - 7).top((py - y0) * 256 - 14).w(14).h(14).rounded(7).bg("#e03131").border_2().border_color("#ffffff"); }))
+        .child(div().absolute().right(0).bottom(0).px(4).bg("#ffffffcc").text_size(9).text_color("#333333").child("© OpenStreetMap contributors"));
+      const [lat, lng] = m.pins.length ? m.pins[m.pins.length - 1] : where();
+      const link = () => `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=${m.z}/${lat}/${lng}`;
+      return [surface, h_flex().gap(6).items_center()
+        .child(chip(`${f.id}-in`, "+", false, (_e, cx) => { zoom(1); cx.notify(); })).child(chip(`${f.id}-out`, "−", false, (_e, cx) => { zoom(-1); cx.notify(); }))
+        .child(chip(`${f.id}-clear`, "Clear pins", false, (_e, cx) => { m.pins = []; cx.notify(); }))
+        .child(chip(`${f.id}-open`, "Open in OpenStreetMap", false, (_e, cx) => { cx.open_url(link()); }))
+        .child(sub(`${m.pins.length} pin${m.pins.length === 1 ? "" : "s"}`)),
+        sub("Drag to pan · scroll or +/− to zoom · click to drop a pin")];
     };
 
     const field = (f) => {
@@ -304,7 +364,7 @@ export default class Sidecard extends View {
       if (f.kind === "row") return h_flex().gap(12).items_start().children(inside().map((c) => div().flex_1().min_w(0).child(field(c))));
       if (f.kind === "card") return v_flex().gap(12).p(12).rounded(8).border_1().border_color(t.border)
         .when(Boolean(f.label), (x) => x.child(div().text_size(13).font_semibold().child(f.label))).children(inside().map(field));
-      const label = div().text_size(12).font_semibold().child(`${f.label ?? f.id}${f.required ? " *" : ""}`);
+      const label = div().text_size(12).font_semibold().child(sel(`${f.label ?? f.id}${f.required ? " *" : ""}`));
       const head = [label, ...(f.hint ? [sub(f.hint)] : [])];
       const wrap = (...kids) => v_flex().gap(5).children(head).children(kids);
       switch (f.kind) {
@@ -314,13 +374,14 @@ export default class Sidecard extends View {
           .when(f.delta != null, (x) => x.child(sub(String(f.delta))));
         case "steps": return wrap(...f.steps.map((s) => { const [mark, color] = STEP[s.status] ?? STEP.pending;
           return h_flex().gap(8).items_start().child(div().w(14).flex_none().text_size(12).text_color(color ?? t.dim).child(mark))
-            .child(v_flex().flex_1().min_w(0).child(div().text_size(12).whitespace_normal().child(s.label)).when(Boolean(s.detail), (x) => x.child(sub(s.detail)))); }));
+            .child(v_flex().flex_1().min_w(0).child(div().text_size(12).whitespace_normal().child(sel(s.label))).when(Boolean(s.detail), (x) => x.child(sub(s.detail)))); }));
         case "code": return wrap(v_flex().p(8).gap(2).rounded(6).border_1().border_color(t.border).bg(t.hover).font_family(settings().font_family).text_size(11.5)
-          .children(String(f.value).split("\n").map((l) => div().whitespace_normal().child(l || " "))),
+          .child(sel(f.value)),
           h_flex().child(chip(`${f.id}-copy`, "Copy", false, (_e, cx) => { cx.write_to_clipboard(String(f.value)); })));
         case "section": return div().pt(6).text_size(15).font_semibold().child(f.label ?? "");
-        case "info": return v_flex().gap(2).child(label).child(div().text_size(12).whitespace_normal().text_color(t.muted).child(f.value ?? ""));
+        case "info": return v_flex().gap(2).child(label).child(div().text_size(12).whitespace_normal().text_color(t.muted).child(sel(f.value ?? "")));
         case "image": return wrap(image(f.src).w(f.width ?? 360).h(f.height ?? 200).rounded(6)).when(Boolean(f.caption), (x) => x.child(sub(f.caption)));
+        case "map": return wrap(...map(f));
         case "chart": return wrap(chart(f));
         case "progress": { const pct = Math.max(0, Math.min(1, Number(f.value) || 0)); return wrap(div().h(6).rounded(3).bg(t.border).child(div().h(6).rounded(3).bg(t.accent).w(`${Math.round(pct * 100)}%`)))
           .when(Boolean(f.text), (x) => x.child(sub(f.text))); }

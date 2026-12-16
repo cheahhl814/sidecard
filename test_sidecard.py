@@ -34,3 +34,7 @@ with tempfile.TemporaryDirectory() as d:
     try: sidecard.asset(fake); raise AssertionError("copied non-image data")
     except SystemExit as e: assert e.code == 2
 print("ok")
+
+assert rejected({"id": "m", "kind": "map"}), "map without center or markers"
+assert sidecard.geocode("3.1,101.7") == (3.1, 101.7)
+print("map ok")

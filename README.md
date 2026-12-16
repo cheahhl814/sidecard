@@ -62,7 +62,7 @@ For one plain multiple-choice question or a permission prompt, the agent should 
 
 | Command | Behaviour | Exit codes |
 |:--------|:----------|:-----------|
-| `sidecard ask SPEC [--timeout S]` | Copy the spec into a private (0700) temp dir, open the pane on that copy, wait, print `{action, cancelled, data}` | 0 answered · 2 bad spec · 3 timed out (pane stays open; the JSON names `result_file`) · 4 could not open |
+| `sidecard ask SPEC [--timeout S]` | Copy the spec into a private (0700) temp dir, open the pane on that copy, wait (no limit unless `--timeout`; run it in the background from an agent), print `{action, cancelled, data}` | 0 answered · 2 bad spec · 3 timed out, only with `--timeout` (pane stays open; the JSON names `result_file`) · 4 could not open |
 | `sidecard show SPEC` | Open a card with no buttons on SPEC itself and return immediately; rewrite the spec to update it. No answer is read back | 0 opened |
 
 Both commands accept the specs in [`examples/`](examples/): start with `sidecard ask examples/tour.json`, or `sidecard show examples/show.json`; `sidecard ask examples/decide.json` (run from the repository root) shows images, image choices and custom buttons. `python3 test_sidecard.py` checks spec validation.
@@ -86,7 +86,8 @@ All fields take `id`, `label`, and optional `hint`, `required`, `default`, and `
 | Text and numbers | `text`, `textarea`, `number`, `checkbox`, `rating`, `scale`, `slider` |
 | Dates and times | `date`, `time` (12/24-hour display, `minuteStep`; answers are always 24-hour `HH:MM`), `datetime` |
 | Grid | `grid` (one choice per row) |
-| Display only | `info`, `section`, `image`, `chart` (bar, hbar, stack, line, pie), `progress`, `table`, `metric`, `steps`, `code` (with Copy) |
+| Display only | `info`, `section`, `image`, `chart` (bar, hbar, stack, line, pie), `progress`, `table`, `metric`, `steps`, `code` (with Copy); their text can be selected and copied |
+| Map | `map` (OpenStreetMap, no key): `center` and/or `markers` (addresses or `lat,lng`), `zoom`, `width`, `height`. Drag to pan, scroll or `+`/`−` to zoom, click to drop a pin. In `ask` the answer is `[{lat, lng}, ...]` (your markers plus the person's pins); there is an "Open in OpenStreetMap" button |
 | Layout | `row` (side by side), `card` (bordered group); both hold `fields` and nest |
 
 A top-level `actions` list (`[{id, label, primary}]`) replaces the Submit/Cancel buttons; the clicked id comes back as `action`.
@@ -123,6 +124,7 @@ sidecard/
 
 ## ⚠️ Known limits
 
+- Maps fetch tiles and geocode place names from OpenStreetMap's public servers (Nominatim, tile.openstreetmap.org): light use only, and they need network access. The map does not shrink to fit a narrow pane, so keep `width` at about 260 or less.
 - A line chart draws one series only.
 - The pane opens beside the currently *focused* pane, which is normally the agent's terminal.
 - `main.js` changes reload every open copy of the mod, including a pane someone is filling in.
