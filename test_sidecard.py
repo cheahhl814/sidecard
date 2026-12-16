@@ -17,6 +17,8 @@ assert [f.get("id") for f in sidecard.fields({"fields": [nested]}) if f["kind"] 
 assert rejected({"kind": "card"}), "container without fields"
 assert rejected(nested, {"id": "a", "kind": "text"}), "duplicate id across nesting"
 assert rejected({"id": "t", "kind": "table", "columns": ["a"], "rows": [{"a": 1}]}), "rows must be lists"
+assert rejected({"id": "v", "kind": "video", "url": "https://example.com/x"}), "video needs a YouTube url"
+assert not rejected({"id": "v", "kind": "video", "url": "https://youtu.be/dQw4w9WgXcQ"})
 assert rejected({"id": "m", "kind": "metric"}), "metric without value"
 assert not rejected({"id": "m", "kind": "metric", "value": 0}), "zero is a value"
 # asset names follow content, so a redrawn image at the same path gets a new one

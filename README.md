@@ -86,7 +86,7 @@ All fields take `id`, `label`, and optional `hint`, `required`, `default`, and `
 | Text and numbers | `text`, `textarea`, `number`, `checkbox`, `rating`, `scale`, `slider` |
 | Dates and times | `date`, `time` (12/24-hour display, `minuteStep`; answers are always 24-hour `HH:MM`), `datetime` |
 | Grid | `grid` (one choice per row) |
-| Display only | `info`, `section`, `image`, `chart` (bar, hbar, stack, line, pie), `progress`, `table`, `metric`, `steps`, `code` (with Copy); their text can be selected and copied |
+| Display only | `info`, `section`, `image`, `video` (YouTube thumbnail; Play opens it in your browser), `chart` (bar, hbar, stack, line, pie), `progress`, `table`, `metric`, `steps`, `code` (with Copy); their text can be selected and copied |
 | Map | `map` (OpenStreetMap, no key): `center` and/or `markers` (addresses or `lat,lng`), `zoom`, `width`, `height`. Drag to pan, scroll or `+`/`−` to zoom, click to drop a pin. In `ask` the answer is `[{lat, lng}, ...]` (your markers plus the person's pins); there is an "Open in OpenStreetMap" button |
 | Layout | `row` (side by side), `card` (bordered group); both hold `fields` and nest |
 

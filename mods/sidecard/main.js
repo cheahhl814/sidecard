@@ -6,10 +6,12 @@ import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, C
 import { theme, props, readTextFile, writeTextFile, run, checking, settings, exec, home } from "herdr";
 import { startComment, renderComment } from "./comment.js";
 
-export const KINDS = ["choice", "multi", "dropdown", "image_choice", "text", "textarea", "number", "checkbox", "rating", "scale", "slider", "date", "time", "datetime", "ranking", "grid", "info", "section", "image", "chart", "progress", "table", "metric", "steps", "code", "map", "row", "card"];
-const DISPLAY = new Set(["info", "section", "image", "chart", "progress", "table", "metric", "steps", "code"]);
+export const KINDS = ["choice", "multi", "dropdown", "image_choice", "text", "textarea", "number", "checkbox", "rating", "scale", "slider", "date", "time", "datetime", "ranking", "grid", "info", "section", "image", "chart", "progress", "table", "metric", "steps", "code", "map", "video", "row", "card"];
+const DISPLAY = new Set(["info", "section", "image", "chart", "progress", "table", "metric", "steps", "code", "video"]);
 const CONTAINERS = new Set(["row", "card"]); // layout only: hold `fields`, have no answer
 const STEP = { done: ["✓", "#6fcf97"], active: ["●", "#5b7bf0"], pending: ["○", null], failed: ["✗", "#e06c75"] };
+// A YouTube link or bare 11-character id; only the id is kept, so the browser is only ever sent to youtube.com.
+export const ytId = (u) => { const m = String(u ?? "").match(/^[\w-]{11}$|(?:v=|youtu\.be\/|embed\/|shorts\/|live\/)([\w-]{11})/); return m ? m[1] ?? m[0] : null; };
 const WITH_OPTIONS = new Set(["choice", "multi", "dropdown", "image_choice", "ranking"]);
 const ACTIONS = [{ id: "submit", label: "Submit", primary: true }, { id: "cancel", label: "Cancel" }];
 const PALETTE = ["#5b7bf0", "#6fcf97", "#e5c07b", "#e06c75", "#c678dd", "#56b6c2"];
@@ -39,6 +41,7 @@ export const validate = (s) => {
     if (f.kind === "grid" && !(f.rows?.length && f.cols?.length)) return `field ${f.id}: rows and cols required`;
     if (f.kind === "chart" && !(f.data?.length)) return `field ${f.id}: data required ([{label,value}])`;
     if (f.kind === "image" && !f.src) return `field ${f.id}: src required`;
+    if (f.kind === "video" && !ytId(f.url)) return `field ${f.id}: url must be a YouTube link or video id`;
     if (f.kind === "table" && !(f.columns?.length && Array.isArray(f.rows) && f.rows.every(Array.isArray))) return `field ${f.id}: columns and rows (a list of lists) required`;
     if (f.kind === "map" && !(f.center || f.markers?.length)) return `field ${f.id}: center or markers required`;
     if (f.kind === "steps" && !(Array.isArray(f.steps) && f.steps.length)) return `field ${f.id}: steps required ([{label,status}])`;
@@ -63,6 +66,7 @@ const FIXTURE = { title: "Check", pages: [{ title: "P1", fields: [
     { id: "m", kind: "multi", label: "M", options: ["a"], showIf: { id: "a", equals: "x" } }, { id: "ta", kind: "textarea", label: "T" }, { id: "ck", kind: "checkbox", label: "C" },
     { kind: "row", fields: [{ kind: "card", label: "Card", fields: [{ id: "mt", kind: "metric", label: "M", value: 3, unit: "ms", delta: "+1" }] },
       { id: "st", kind: "steps", steps: [{ label: "a", status: "done", detail: "d" }, { label: "b" }] }] },
+    { id: "yt", kind: "video", label: "V", url: "https://youtu.be/dQw4w9WgXcQ" },
     { id: "tb", kind: "table", label: "T", columns: ["a", "b"], rows: [["x", 1], ["y", 2]] }, { id: "cd", kind: "code", label: "Code", value: "one\ntwo" }] }] };
 
 export default class Sidecard extends View {
@@ -116,6 +120,7 @@ export default class Sidecard extends View {
         } catch (e) { err = `Cannot load map: ${String(e?.message ?? e).trim()}`; }
         continue;
       }
+      if (f.kind === "video" && ytId(f.url)) f.src = `https://img.youtube.com/vi/${ytId(f.url)}/mqdefault.jpg`;
       await fix(f, "src");
       for (const o of f.options ?? []) if (typeof o === "object") await fix(o, "image");
     }
@@ -381,6 +386,11 @@ export default class Sidecard extends View {
         case "section": return div().pt(6).text_size(15).font_semibold().child(f.label ?? "");
         case "info": return v_flex().gap(2).child(label).child(div().text_size(12).whitespace_normal().text_color(t.muted).child(sel(f.value ?? "")));
         case "image": return wrap(image(f.src).w(f.width ?? 360).h(f.height ?? 200).rounded(6)).when(Boolean(f.caption), (x) => x.child(sub(f.caption)));
+        case "video": { const w = f.width ?? 260, go = (_e, cx) => { cx.open_url(`https://www.youtube.com/watch?v=${ytId(f.url)}`); };
+          return wrap(div().id(`${f.id}-play`).relative().w(w).h(Math.round(w * 9 / 16)).rounded(6).overflow_hidden().cursor_pointer().on_click(go)
+            .child(image(f.src).w(w).h(Math.round(w * 9 / 16)))
+            .child(div().absolute().left(w / 2 - 22).top(Math.round(w * 9 / 32) - 16).w(44).h(32).rounded(8).bg("#e03131").flex().items_center().justify_center().text_color("#ffffff").text_size(14).child("▶")),
+            h_flex().gap(6).items_center().child(chip(`${f.id}-open`, "Play in browser", false, go)).when(Boolean(f.title), (x) => x.child(sub(f.title)))); }
         case "map": return wrap(...map(f));
         case "chart": return wrap(chart(f));
         case "progress": { const pct = Math.max(0, Math.min(1, Number(f.value) || 0)); return wrap(div().h(6).rounded(3).bg(t.border).child(div().h(6).rounded(3).bg(t.accent).w(`${Math.round(pct * 100)}%`)))
