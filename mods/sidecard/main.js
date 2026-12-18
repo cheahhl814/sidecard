@@ -237,6 +237,8 @@ export default class Sidecard extends View {
     let tn = 0;
     const esc = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>").replace(/ {2}/g, "&nbsp; ");
     const sel = (x) => TextView.html(`t${tn++}`, esc(x)).selectable(true);
+    // rich text: markdown (# headers, **bold**, *italic*, ~~strike~~, `code`, links, lists, quotes) plus ++underline++
+    const md = (x) => TextView.markdown(`t${tn++}`, String(x).replace(/\+\+(?=\S)(.+?)(?<=\S)\+\+/g, "<u>$1</u>")).selectable(true).scrollable(false).w_full();
     const sub = (txt) => div().text_size(11).text_color(t.dim).child(sel(txt));
 
     const calendar = (f) => {
@@ -312,14 +314,16 @@ export default class Sidecard extends View {
           .child(row((d) => d.label, false));
       }
       return h_flex().gap(8).items_end().h(150).children(data.map((d, i) => v_flex().flex_1().min_w(0).gap(3).items_center().justify_end()
-        .child(div().text_size(10.5).text_color(t.dim).child(String(d.value))).child(div().w_full().rounded(3).bg(col(i, d)).h(Math.max(2, Math.round((d.value / max) * 100))))
+        .child(div().text_size(10.5).text_color(t.dim).child(String(d.value))).child(div().w_full().max_w(64).rounded(3).bg(col(i, d)).h(Math.max(2, Math.round((d.value / max) * 100))))
         .child(div().w_full().truncate().text_center().text_size(10.5).child(d.label))));
     };
 
     const table = (f) => {
       const numeric = f.columns.map((_, i) => f.rows.length > 0 && f.rows.every((r) => typeof r[i] === "number"));
+      // column width follows content: longest cell (header counted), clamped, as a share of the row
+      const wt = f.columns.map((c, i) => Math.min(44, Math.max(numeric[i] ? 4 : 8, String(c).length, ...f.rows.map((r) => String(r[i] ?? "").length)))), tot = wt.reduce((a, b) => a + b, 0);
       const line = (cells, head) => h_flex().items_start().when(head, (x) => x.bg(t.hover)).when(!head, (x) => x.border_t(1).border_color(t.border))
-        .children(f.columns.map((_, i) => div().flex_1().min_w(0).px(8).py(4).text_size(11.5).whitespace_normal().when(head, (x) => x.font_semibold()).when(numeric[i], (x) => x.text_right()).child(sel(cells[i] ?? ""))));
+        .children(f.columns.map((_, i) => div().w(`${(wt[i] / tot) * 100}%`).flex_none().min_w(0).px(8).py(4).text_size(12.5).whitespace_normal().when(head, (x) => x.font_semibold()).when(numeric[i], (x) => x.text_right()).child(head ? sel(cells[i] ?? "") : md(cells[i] ?? ""))));
       return v_flex().rounded(6).border_1().border_color(t.border).overflow_hidden().child(line(f.columns, true)).children(f.rows.map((r) => line(r, false)));
     };
 
@@ -369,24 +373,26 @@ export default class Sidecard extends View {
       if (f.kind === "row") return h_flex().gap(12).items_start().children(inside().map((c) => div().flex_1().min_w(0).child(field(c))));
       if (f.kind === "card") return v_flex().gap(12).p(12).rounded(8).border_1().border_color(t.border)
         .when(Boolean(f.label), (x) => x.child(div().text_size(13).font_semibold().child(f.label))).children(inside().map(field));
-      const label = div().text_size(12).font_semibold().child(sel(`${f.label ?? f.id}${f.required ? " *" : ""}`));
-      const head = [label, ...(f.hint ? [sub(f.hint)] : [])];
-      const wrap = (...kids) => v_flex().gap(5).children(head).children(kids);
+      const label = div().text_size(12).font_semibold().child(sel(`${f.label ?? ""}${f.required ? " *" : ""}`));
+      // `align`: left | center | right for the title, hint and body; media (image, video, chart, map) default to center
+      const al = f.align ?? (["image", "video", "chart", "map"].includes(f.kind) ? "center" : "left");
+      const head = [...(f.label || f.required ? [label] : []), ...(f.hint ? [div().text_size(11).text_color(t.dim).child(al === "left" ? md(f.hint) : sel(f.hint))] : [])];
+      const wrap = (...kids) => v_flex().gap(5).when(al === "center", (x) => x.items_center()).when(al === "right", (x) => x.items_end()).children(head).children(kids);
       switch (f.kind) {
         case "table": return wrap(table(f));
-        case "metric": return v_flex().gap(2).child(sub(f.label ?? f.id))
+        case "metric": return v_flex().gap(2).when(Boolean(f.label), (x) => x.child(sub(f.label)))
           .child(h_flex().gap(4).items_end().child(div().text_size(24).font_semibold().child(String(f.value))).child(sub(f.unit ?? "")))
           .when(f.delta != null, (x) => x.child(sub(String(f.delta))));
         case "steps": return wrap(...f.steps.map((s) => { const [mark, color] = STEP[s.status] ?? STEP.pending;
           return h_flex().gap(8).items_start().child(div().w(14).flex_none().text_size(12).text_color(color ?? t.dim).child(mark))
-            .child(v_flex().flex_1().min_w(0).child(div().text_size(12).whitespace_normal().child(sel(s.label))).when(Boolean(s.detail), (x) => x.child(sub(s.detail)))); }));
+            .child(v_flex().flex_1().min_w(0).child(div().text_size(12).whitespace_normal().child(md(s.label))).when(Boolean(s.detail), (x) => x.child(div().text_size(11).text_color(t.dim).child(md(s.detail))))); }));
         case "code": return wrap(v_flex().p(8).gap(2).rounded(6).border_1().border_color(t.border).bg(t.hover).font_family(settings().font_family).text_size(11.5)
           .child(sel(f.value)),
           h_flex().child(chip(`${f.id}-copy`, "Copy", false, (_e, cx) => { cx.write_to_clipboard(String(f.value)); })));
         case "section": return div().pt(6).text_size(15).font_semibold().child(f.label ?? "");
-        case "info": return v_flex().gap(2).child(label).child(div().text_size(12).whitespace_normal().text_color(t.muted).child(sel(f.value ?? "")));
+        case "info": return v_flex().gap(2).children(head).child(div().text_size(13).whitespace_normal().text_color(t.muted).child(md(f.value ?? "")));
         case "image": return wrap(image(f.src).w(f.width ?? 360).h(f.height ?? 200).rounded(6)).when(Boolean(f.caption), (x) => x.child(sub(f.caption)));
-        case "video": { const w = f.width ?? 260, go = (_e, cx) => { cx.open_url(`https://www.youtube.com/watch?v=${ytId(f.url)}`); };
+        case "video": { const w = f.width ?? 400, go = (_e, cx) => { cx.open_url(`https://www.youtube.com/watch?v=${ytId(f.url)}`); };
           return wrap(div().id(`${f.id}-play`).relative().w(w).h(Math.round(w * 9 / 16)).rounded(6).overflow_hidden().cursor_pointer().on_click(go)
             .child(image(f.src).w(w).h(Math.round(w * 9 / 16)))
             .child(div().absolute().left(w / 2 - 22).top(Math.round(w * 9 / 32) - 16).w(44).h(32).rounded(8).bg("#e03131").flex().items_center().justify_center().text_color("#ffffff").text_size(14).child("▶")),
@@ -450,10 +456,10 @@ export default class Sidecard extends View {
         .child(div().flex_1().min_w(0).truncate().font_semibold().child(s?.title ?? "Sidecard"))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(this.done ?? (this.show || s?.live ? "live" : pages ? `${this.page + 1} / ${pages.length}` : ""))))
       .when(Boolean(pages), (x) => x.child(h_flex().flex_none().gap(6).px(14).pt(8).flex_wrap().children(pages.map((p, i) => chip(`tab-${i}`, p.title ?? `Page ${i + 1}`, i === this.page, (_e, cx) => { this.page = i; this.dd = null; cx.notify(); })))))
-      .child(v_flex().id("sv-scroll").flex_1().min_h(0).overflow_y_scrollbar().p(14).gap(16)
-        .when(Boolean(s?.description) && (!pages || this.page === 0), (x) => x.child(div().text_size(12).whitespace_normal().text_color(t.muted).child(s.description)))
+      .child(v_flex().id("sv-scroll").flex_1().min_h(0).overflow_y_scrollbar().p(14).child(v_flex().w_full().max_w(820).gap(16)
+        .when(Boolean(s?.description) && (!pages || this.page === 0), (x) => x.child(div().text_size(13).whitespace_normal().text_color(t.muted).child(md(s.description))))
         .when(!s && !this.err, (x) => x.child(div().text_color(t.dim).child("Loading…")))
-        .children(fields.map(field)))
+        .children(fields.map(field))))
       .when(Boolean(this.err), (x) => x.child(div().flex_none().px(14).py(8).bg("#4a1f26").border_t(1).border_color("#e06c75").text_size(12).text_color("#ffb3bb").whitespace_normal().child(`⚠ ${this.err}`)))
       .when((acts.length > 0 || !last) && !this.done, (x) => x.child(h_flex().flex_none().gap(8).p(12).border_t(1).border_color(t.border)
         .when(this.page > 0, (y) => y.child(btn("back", "‹ Back", (_e, cx) => { this.page--; this.dd = null; cx.notify(); })))

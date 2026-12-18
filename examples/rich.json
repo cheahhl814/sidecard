@@ -1,0 +1,86 @@
+{
+ "title": "Rich text and alignment",
+ "description": "A **bold** description with *italic*.",
+ "fields": [
+  {
+   "kind": "info",
+   "value": "# Header 1\n## Header 2\n### Header 3\n\nPlain, **bold**, *italic*, ~~strike~~, ++underline++, `code`, [link](https://example.com).\n\n- bullet one\n- bullet **two**\n\n1. first\n2. second\n\n> a quote",
+   "id": "f0"
+  },
+  {
+   "id": "al",
+   "kind": "chart",
+   "type": "hbar",
+   "label": "Centered title (align: right below)",
+   "align": "right",
+   "data": [
+    {
+     "label": "x",
+     "value": 3
+    },
+    {
+     "label": "y",
+     "value": 5
+    }
+   ]
+  },
+  {
+   "id": "t",
+   "kind": "table",
+   "label": "Table",
+   "columns": [
+    "#",
+    "Use case",
+    "Notes"
+   ],
+   "rows": [
+    [
+     1,
+     "**Wi-Fi** tune-up",
+     "Ran *speed* tests and found a crowded channel, then moved it"
+    ],
+    [
+     2,
+     "~~Old~~ greenhouse",
+     "++Woke++ Claude every 15 min"
+    ]
+   ]
+  },
+  {
+   "kind": "chart",
+   "type": "bar",
+   "label": "Bars",
+   "data": [
+    {
+     "label": "a",
+     "value": 35
+    },
+    {
+     "label": "b",
+     "value": 49
+    },
+    {
+     "label": "c",
+     "value": 67
+    }
+   ],
+   "id": "f2"
+  },
+  {
+   "kind": "steps",
+   "steps": [
+    {
+     "label": "**Build**",
+     "status": "done",
+     "detail": "took *3s*"
+    }
+   ],
+   "id": "f3"
+  },
+  {
+   "id": "p",
+   "kind": "video",
+   "url": "https://youtu.be/dQw4w9WgXcQ"
+  }
+ ]
+}
