@@ -1,0 +1,148 @@
+{
+ "title": "Deploy review",
+ "live": true,
+ "description": "A card with **no charts or images**, still colourful.",
+ "actions": [
+  {
+   "id": "submit",
+   "label": "Approve",
+   "primary": true
+  },
+  {
+   "id": "cancel",
+   "label": "Cancel"
+  }
+ ],
+ "fields": [
+  {
+   "id": "s1",
+   "kind": "section",
+   "label": "Status"
+  },
+  {
+   "id": "c1",
+   "kind": "info",
+   "tone": "success",
+   "label": "All checks passed",
+   "value": "Build, lint and **18 tests** are green."
+  },
+  {
+   "id": "c2",
+   "kind": "info",
+   "tone": "warning",
+   "label": "Slow migration",
+   "value": "`orders` migration took 41 s; consider batching."
+  },
+  {
+   "id": "c3",
+   "kind": "info",
+   "tone": "danger",
+   "label": "One failure",
+   "value": "`billing` smoke test failed."
+  },
+  {
+   "id": "c4",
+   "kind": "info",
+   "tone": "info",
+   "value": "Deploys go out at 18:00 UTC."
+  },
+  {
+   "id": "t",
+   "kind": "table",
+   "label": "Services",
+   "columns": [
+    "Service",
+    "Status",
+    "Time (s)"
+   ],
+   "rows": [
+    [
+     "api",
+     "ok",
+     41
+    ],
+    [
+     "billing",
+     "failed",
+     52
+    ],
+    [
+     "worker",
+     "pending",
+     0
+    ],
+    [
+     "web",
+     "running",
+     12
+    ],
+    [
+     "cache",
+     "pass",
+     3
+    ]
+   ]
+  },
+  {
+   "id": "p",
+   "kind": "progress",
+   "label": "Rollout",
+   "value": 1,
+   "text": "complete"
+  },
+  {
+   "id": "s2",
+   "kind": "section",
+   "label": "Decision",
+   "tone": "note"
+  },
+  {
+   "kind": "row",
+   "fields": [
+    {
+     "kind": "card",
+     "fields": [
+      {
+       "id": "m1",
+       "kind": "metric",
+       "label": "p95 latency",
+       "value": 182,
+       "unit": "ms",
+       "delta": "-12 since last run"
+      }
+     ]
+    },
+    {
+     "kind": "card",
+     "fields": [
+      {
+       "id": "m2",
+       "kind": "metric",
+       "label": "Errors",
+       "value": 3,
+       "delta": "+1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ch",
+   "kind": "choice",
+   "label": "What next?",
+   "options": [
+    {
+     "label": "Roll back billing",
+     "recommended": true,
+     "description": "Safest."
+    },
+    {
+     "label": "Ship anyway"
+    },
+    {
+     "label": "Wait"
+    }
+   ]
+  }
+ ]
+}

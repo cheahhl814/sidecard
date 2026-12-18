@@ -1,0 +1,127 @@
+{
+ "title": "Modern controls",
+ "description": "Tabs, switch, progress, and **collapsible** sections.",
+ "pages": [
+  {
+   "title": "Overview",
+   "fields": [
+    {
+     "id": "p1",
+     "kind": "progress",
+     "label": "Build",
+     "value": 0.72,
+     "text": "72% \u00b7 18 of 25 targets"
+    },
+    {
+     "id": "p2",
+     "kind": "progress",
+     "label": "Tests",
+     "value": 0.35
+    },
+    {
+     "id": "sw1",
+     "kind": "checkbox",
+     "label": "Notify me when done",
+     "style": "switch",
+     "default": true
+    },
+    {
+     "id": "sw2",
+     "kind": "checkbox",
+     "label": "Run in the background",
+     "style": "switch"
+    },
+    {
+     "id": "cb1",
+     "kind": "checkbox",
+     "label": "Plain checkbox, checked",
+     "default": true
+    },
+    {
+     "id": "cb2",
+     "kind": "checkbox",
+     "label": "Plain checkbox, empty"
+    },
+    {
+     "id": "d",
+     "kind": "dropdown",
+     "label": "Environment",
+     "options": [
+      "staging",
+      "production",
+      "preview"
+     ],
+     "default": "staging"
+    }
+   ]
+  },
+  {
+   "title": "Details",
+   "fields": [
+    {
+     "id": "i1",
+     "kind": "info",
+     "label": "Open section (collapsible)",
+     "collapsible": true,
+     "value": "Folds with the **Accordion** primitive.\n\n- starts open\n- click the header to fold it"
+    },
+    {
+     "id": "i2",
+     "kind": "info",
+     "label": "Starts folded",
+     "collapsible": true,
+     "collapsed": true,
+     "value": "Hidden until opened."
+    },
+    {
+     "id": "tb",
+     "kind": "table",
+     "label": "Services (collapsible table)",
+     "collapsible": true,
+     "columns": [
+      "Service",
+      "Status",
+      "ms"
+     ],
+     "rows": [
+      [
+       "api",
+       "ok",
+       41
+      ],
+      [
+       "billing",
+       "failed",
+       52
+      ]
+     ]
+    },
+    {
+     "kind": "card",
+     "label": "A collapsible card",
+     "collapsible": true,
+     "fields": [
+      {
+       "id": "m",
+       "kind": "metric",
+       "label": "p95",
+       "value": 182,
+       "unit": "ms",
+       "delta": "-12"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Third",
+   "fields": [
+    {
+     "id": "x",
+     "kind": "info",
+     "value": "Third page."
+    }
+   ]
+  }
+ ]
+}

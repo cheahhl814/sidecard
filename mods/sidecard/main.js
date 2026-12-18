@@ -2,10 +2,18 @@
 // Spec: { title, description?, fields | pages:[{title, fields}], actions?, live? }. Answers -> <spec>.result.json { action, cancelled, data }.
 // Field kinds are listed in KINDS; every field may carry `showIf: {id, equals | in | not}` and `required`. See ~/.claude/skills/sidecard/SKILL.md.
 import { View, div, image, PathBuilder } from "gpui-kit";
-import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, CalendarState, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
+import { v_flex, h_flex, Tabs, Tab, Switch, Progress, ProgressTrack, ProgressIndicator, Accordion, AccordionItem, AccordionHeader, AccordionPanel, AccordionTrigger, TextView, InputState, Input, TextareaState, Textarea, CalendarState, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { theme, props, readTextFile, writeTextFile, run, checking, settings, exec, home } from "herdr";
 import { startComment, renderComment } from "./comment.js";
 import { safe } from "./safe.js"; // markdown sanitiser for untrusted text
+// Local spacing and radius scale (the same names as gpui-base's tokens, which a mod cannot read: theme() only returns colors).
+const SP = { xs: 4, sm: 8, md: 12, lg: 16 }, R = { sm: 4, md: 6, lg: 8, full: 999 };
+// Color roles: `tone` (info | success | warning | danger | note) on an info callout, a section bar or a progress bar; table cells that are exactly a status word get a badge.
+const TONES = { info: ["#5b7bf0", "ℹ"], success: ["#6fcf97", "✓"], warning: ["#e5c07b", "⚠"], danger: ["#e06c75", "✕"], note: ["#c678dd", "✦"] };
+const STATUS = { ok: "success", pass: "success", passed: "success", success: "success", done: "success", yes: "success", active: "info", running: "info",
+  fail: "danger", failed: "danger", error: "danger", no: "danger", blocked: "danger", warn: "warning", warning: "warning", pending: "warning", slow: "warning" };
+const tint = (c, a) => (/^#[0-9a-f]{6}$/i.test(c) ? c + a : c); // c + alpha as #rrggbbaa; a non-hex theme color is returned as is
+const FADE = { duration: 150, easing: "ease-out" };
 
 export const KINDS = ["choice", "multi", "dropdown", "image_choice", "text", "textarea", "number", "checkbox", "rating", "scale", "slider", "date", "time", "datetime", "ranking", "grid", "info", "section", "image", "chart", "progress", "table", "metric", "steps", "code", "map", "video", "row", "card"];
 const DISPLAY = new Set(["info", "section", "image", "chart", "progress", "table", "metric", "steps", "code", "video"]);
@@ -76,7 +84,7 @@ export default class Sidecard extends View {
     // Opened without a spec (the "Comment on selection" palette entry): comment mode.
     this.comment = !this.path && !checking() ? startComment() : null;
     if (this.comment) return;
-    this.made = new Set(); this.spec = null; this.err = ""; this.done = null; this.raw = null; this.page = 0; this.dd = null;
+    this.made = new Set(); this.spec = null; this.err = ""; this.done = null; this.raw = null; this.page = 0; this.dd = null; this.acc = {};
     this.mp = {}; this.pick = {}; this.other = {}; this.text = {}; this.val = {}; this.cal = {}; this.sl = {}; this.tm = {};
     if (checking()) { this.spec = { ...FIXTURE, pages: [{ title: "All", fields: allFields(FIXTURE) }, { title: "Two", fields: [] }] }; this.build(); return; }
     this.load(cx);
@@ -229,10 +237,12 @@ export default class Sidecard extends View {
     const vals = s ? Object.fromEntries(allFields(s).filter((f) => !DISPLAY.has(f.kind)).map((f) => [f.id, this.one(f)])) : {};
     const set = (id, v) => (_e, cx) => { this.val[id] = v; cx.notify(); };
     const btn = (id, label, on, primary) => div().id(id).px(12).py(5).rounded(6).border_1().border_color(primary ? t.accent : t.border).text_size(12)
-      .cursor_pointer().hover((x) => x.bg(t.hover)).on_click(on).child(label);
+      .when(primary, (x) => x.bg(t.accent).text_color(t.accent_foreground ?? t.background).font_semibold())
+      .cursor_pointer().hover((x) => x.bg(primary ? tint(t.accent, "dd") : t.hover)).on_click(on).child(label);
     const chip = (id, label, on, click, w) => div().id(id).px(8).py(3).rounded(5).border_1().border_color(on ? t.accent : t.border).bg(on ? t.accent : t.background)
       .text_color(on ? t.background : t.foreground).text_size(11.5).cursor_pointer().when(Boolean(w), (x) => x.w(w).text_center()).on_click(click).child(label);
-    const dot = (on, multi) => div().flex_none().w(14).h(14).rounded(multi ? 3 : 7).border_2().border_color(on ? t.accent : t.dim).bg(on ? t.accent : t.background);
+    const dot = (on, multi) => div().flex_none().w(14).h(14).rounded(multi ? R.sm : 7).border_2().border_color(on ? t.accent : t.dim).bg(on ? t.accent : t.background)
+      .flex().items_center().justify_center().text_size(9).text_color(t.accent_foreground ?? t.background).when(on && multi, (x) => x.child("✓"));
     const box = (st, Cmp) => Cmp.new(st).px(8).py(5).rounded(6).border_1().border_color(t.border).text_size(12).text_color(t.foreground);
     // read-only text is a selectable TextView so it can be selected and copied; ids only need to be unique within a render, and html (t) and markdown (m) views use separate prefixes so a reused number never carries the other kind's state
     let tn = 0;
@@ -324,9 +334,12 @@ export default class Sidecard extends View {
       // column width follows content: longest cell (header counted), clamped, as a share of the row
       const w1 = (x) => { const v = String(x ?? ""); return v.replace(/[*_~`+]/g, "").length * (v.includes("`") ? 1.9 : 1); }; // markdown marks take no room; code is wider
       const wt = f.columns.map((c, i) => Math.min(44, Math.max(numeric[i] ? 4 : 8, w1(c), ...f.rows.map((r) => w1(r[i]))))), tot = wt.reduce((a, b) => a + b, 0);
-      const line = (cells, head) => h_flex().items_start().when(head, (x) => x.bg(t.hover)).when(!head, (x) => x.border_t(1).border_color(t.border))
-        .children(f.columns.map((_, i) => div().w(`${(wt[i] / tot) * 100}%`).flex_none().min_w(0).px(8).py(4).text_size(12.5).whitespace_normal().when(head, (x) => x.font_semibold()).when(numeric[i], (x) => x.text_right()).child(head ? sel(cells[i] ?? "") : md(cells[i] ?? ""))));
-      return v_flex().rounded(6).border_1().border_color(t.border).overflow_hidden().child(line(f.columns, true)).children(f.rows.map((r) => line(r, false)));
+      const cell = (v, head) => { const k = !head && STATUS[String(v).trim().toLowerCase()];
+        return k ? h_flex().child(div().px(SP.sm).py(1).rounded(R.full).bg(tint(TONES[k][0], "26")).text_color(TONES[k][0]).text_size(11).font_semibold().child(String(v)))
+          : head ? sel(v ?? "") : md(v ?? ""); };
+      const line = (cells, head, ri) => h_flex().items_start().when(head, (x) => x.bg(tint(t.accent, "26"))).when(!head, (x) => x.border_t(1).border_color(t.border).when(ri % 2 === 1, (y) => y.bg(tint(t.accent, "0d"))))
+        .children(f.columns.map((_, i) => div().w(`${(wt[i] / tot) * 100}%`).flex_none().min_w(0).px(8).py(4).text_size(12.5).whitespace_normal().when(head, (x) => x.font_semibold()).when(numeric[i], (x) => x.text_right()).child(cell(cells[i], head))));
+      return v_flex().rounded(6).border_1().border_color(t.border).overflow_hidden().child(line(f.columns, true)).children(f.rows.map((r, ri) => line(r, false, ri)));
     };
 
     // Draggable, zoomable OpenStreetMap: tiles are fetched by `sidecard tiles` and laid out as absolutely placed images.
@@ -370,7 +383,14 @@ export default class Sidecard extends View {
         sub("Drag to pan · scroll or +/− to zoom · click to drop a pin")];
     };
 
+    // A section that folds, on the headless Accordion: `collapsible: true` on any field with a label (`collapsed: true` starts it shut).
+    const fold = (key, title, body, open) => Accordion.new(`acc-${key}`).w_full().rounded(R.lg).border_1().border_color(t.border).overflow_hidden().child(AccordionItem.new().open(open)
+      .header(AccordionHeader.new(AccordionTrigger.new(`acc-t-${key}`).on_change((o, cx) => { this.acc[key] = o; cx.notify(); }).cursor_pointer().w_full()
+        .child(h_flex().px(SP.md).py(SP.sm).gap(SP.sm).items_center().hover((x) => x.bg(t.hover))
+          .child(div().w(12).flex_none().text_size(10).text_color(t.dim).child(open ? "▾" : "▸")).child(div().flex_1().min_w(0).text_size(12.5).font_semibold().child(sel(title))))).aria_level(3))
+      .panel(AccordionPanel.new().child(div().p(SP.md).border_t(1).border_color(t.border).child(body))));
     const field = (f) => {
+      if (f.collapsible && f.label) { const key = f.id ?? f.label; return fold(key, f.label, field({ ...f, collapsible: false, label: undefined, required: false }), this.acc[key] ?? !f.collapsed); }
       const inside = () => f.fields.filter((c) => this.shown(c, vals));
       if (f.kind === "row") return h_flex().gap(12).items_start().children(inside().map((c) => div().flex_1().min_w(0).child(field(c))));
       if (f.kind === "card") return v_flex().gap(12).p(12).rounded(8).border_1().border_color(t.border)
@@ -383,7 +403,7 @@ export default class Sidecard extends View {
       switch (f.kind) {
         case "table": return wrap(table(f));
         case "metric": return v_flex().gap(2).when(Boolean(f.label), (x) => x.child(sub(f.label)))
-          .child(h_flex().gap(4).items_end().child(div().text_size(24).font_semibold().child(String(f.value))).child(sub(f.unit ?? "")))
+          .child(h_flex().gap(4).items_end().child(div().text_size(24).font_semibold().text_color(t.accent).child(String(f.value))).child(sub(f.unit ?? "")))
           .when(f.delta != null, (x) => x.child(sub(String(f.delta))));
         case "steps": return wrap(...f.steps.map((s) => { const [mark, color] = STEP[s.status] ?? STEP.pending;
           return h_flex().gap(8).items_start().child(div().w(14).flex_none().text_size(12).text_color(color ?? t.dim).child(mark))
@@ -391,8 +411,11 @@ export default class Sidecard extends View {
         case "code": return wrap(v_flex().p(8).gap(2).rounded(6).border_1().border_color(t.border).bg(t.hover).font_family(settings().font_family).text_size(11.5)
           .child(sel(f.value)),
           h_flex().child(chip(`${f.id}-copy`, "Copy", false, (_e, cx) => { cx.write_to_clipboard(String(f.value)); })));
-        case "section": return div().pt(6).text_size(15).font_semibold().child(f.label ?? "");
-        case "info": return v_flex().gap(2).children(head).child(div().text_size(13).whitespace_normal().text_color(t.muted).child(md(f.value ?? "")));
+        case "section": return h_flex().pt(SP.sm).gap(SP.sm).items_center().child(div().w(3).h(16).flex_none().rounded(R.full).bg(TONES[f.tone]?.[0] ?? TONES.info[0])).child(div().text_size(15).font_semibold().child(f.label ?? ""));
+        case "info": { const tn = TONES[f.tone], body = div().text_size(13).whitespace_normal().text_color(tn ? t.foreground : t.muted).child(md(f.value ?? ""));
+          return tn ? h_flex().gap(SP.sm).items_start().p(SP.md).rounded(R.lg).border_1().border_color(tint(tn[0], "55")).bg(tint(tn[0], "1a"))
+            .child(div().w(16).flex_none().text_size(14).font_semibold().text_color(tn[0]).child(tn[1])).child(v_flex().flex_1().min_w(0).gap(2).children(head).child(body))
+            : v_flex().gap(2).children(head).child(body); }
         case "image": return wrap(image(f.src).w(f.width ?? 360).h(f.height ?? 200).rounded(6)).when(Boolean(f.caption), (x) => x.child(sub(f.caption)));
         case "video": { const w = f.width ?? 400, go = (_e, cx) => { cx.open_url(`https://www.youtube.com/watch?v=${ytId(f.url)}`); };
           return wrap(div().id(`${f.id}-play`).relative().w(w).h(Math.round(w * 9 / 16)).rounded(6).overflow_hidden().cursor_pointer().on_click(go)
@@ -401,9 +424,14 @@ export default class Sidecard extends View {
             h_flex().gap(6).items_center().child(chip(`${f.id}-open`, "Play in browser", false, go)).when(Boolean(f.title), (x) => x.child(sub(f.title)))); }
         case "map": return wrap(...map(f));
         case "chart": return wrap(f.type === "pie" ? chart(f) : div().w_full().child(chart(f))); // aligned parents shrink to content; bars need the full width
-        case "progress": { const pct = Math.max(0, Math.min(1, Number(f.value) || 0)); return wrap(div().h(6).rounded(3).bg(t.border).child(div().h(6).rounded(3).bg(t.accent).w(`${Math.round(pct * 100)}%`)))
+        case "progress": { const pct = Math.max(0, Math.min(1, Number(f.value) || 0)); return wrap(Progress.new(`p-${f.id}`).value(Math.round(pct * 100)).w_full().child(ProgressTrack.new().h(6).rounded(R.full).bg(t.border).overflow_hidden()
+            .child(ProgressIndicator.new().h(6).rounded(R.full).bg(TONES[f.tone]?.[0] ?? (pct >= 1 ? TONES.success[0] : t.accent)).w(`${Math.round(pct * 100)}%`).transition("width", { duration: 300, easing: "ease-out" }))))
           .when(Boolean(f.text), (x) => x.child(sub(f.text))); }
-        case "checkbox": return h_flex().id(`f-${f.id}`).gap(8).items_center().cursor_pointer().on_click(set(f.id, !this.val[f.id])).child(dot(this.val[f.id], true)).child(label);
+        case "checkbox": if (f.style === "switch") { const on = Boolean(this.val[f.id]); // Switch is headless: the pill and the sliding thumb are drawn here
+          return h_flex().gap(10).items_center().child(Switch.new(`f-${f.id}`).checked(on).on_change((v, cx) => { this.val[f.id] = v; cx.notify(); })
+            .relative().flex_none().w(36).h(20).rounded(R.full).bg(on ? t.accent : t.border).cursor_pointer()
+            .child(div().absolute().top(2).left(on ? 18 : 2).w(16).h(16).rounded(R.full).bg("#ffffff").transition("left", FADE))).child(label); }
+          return h_flex().id(`f-${f.id}`).gap(8).items_center().cursor_pointer().on_click(set(f.id, !this.val[f.id])).child(dot(this.val[f.id], true)).child(label);
         case "text": return wrap(box(this.text[f.id], Input));
         case "number": return wrap(box(this.text[f.id], Input), ...(f.min != null || f.max != null ? [sub(`${f.min ?? "…"} to ${f.max ?? "…"}`)] : []));
         case "textarea": return wrap(box(this.text[f.id], Textarea));
@@ -440,11 +468,11 @@ export default class Sidecard extends View {
               .on_click((_e, cx) => { sel.clear(); sel.add(o.label); this.dd = null; cx.notify(); }).child(o.label)) : [])); }
         default: { const multi = f.kind === "multi", sel = this.pick[f.id];
           return wrap(...f.options.map((o, i) => h_flex().id(`o-${f.id}-${i}`).gap(10).items_center().px(10).py(7).rounded(7).border_1()
-            .border_color(sel.has(o.label) ? t.accent : t.border).cursor_pointer().hover((x) => x.bg(t.hover))
+            .border_color(sel.has(o.label) ? t.accent : t.border).when(sel.has(o.label), (x) => x.bg(tint(t.accent, "1a"))).cursor_pointer().hover((x) => x.bg(t.hover))
             .on_click((_e, cx) => { if (multi) { sel.has(o.label) ? sel.delete(o.label) : sel.add(o.label); } else { sel.clear(); sel.add(o.label); this.other[f.id]?.set_value(""); } cx.notify(); })
             .child(dot(sel.has(o.label), multi))
             .child(v_flex().flex_1().min_w(0).child(div().text_size(12).child(o.label)).when(Boolean(o.description), (x) => x.child(div().text_size(10.5).text_color(t.dim).child(o.description))))
-            .when(Boolean(o.recommended), (x) => x.child(div().flex_none().text_size(10.5).text_color(t.accent).child("★ recommended")))),
+            .when(Boolean(o.recommended), (x) => x.child(div().flex_none().text_size(10.5).text_color(TONES.success[0]).child("★ recommended")))),
             ...(this.other[f.id] ? [box(this.other[f.id], Input)] : [])); }
       }
     };
@@ -455,9 +483,14 @@ export default class Sidecard extends View {
     const acts = s ? (s.actions ?? (this.show || (s.live && !allFields(s).some((f) => !DISPLAY.has(f.kind))) ? [] : ACTIONS)) : [];
     return v_flex().id("sidecard").font_family("Noto Sans").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(14).items_center().border_b(1).border_color(t.border)
+        .gap(SP.sm).child(div().w(8).h(8).flex_none().rounded(R.full).bg(TONES.info[0]))
         .child(div().flex_1().min_w(0).truncate().font_semibold().child(s?.title ?? "Sidecard"))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(this.done ?? (this.show || s?.live ? "live" : pages ? `${this.page + 1} / ${pages.length}` : ""))))
-      .when(Boolean(pages), (x) => x.child(h_flex().flex_none().gap(6).px(14).pt(8).flex_wrap().children(pages.map((p, i) => chip(`tab-${i}`, p.title ?? `Page ${i + 1}`, i === this.page, (_e, cx) => { this.page = i; this.dd = null; cx.notify(); })))))
+        .child(h_flex().flex_none().gap(5).items_center().text_size(11).text_color(t.dim)
+          .when(!this.done && (this.show || s?.live), (x) => x.child(div().w(6).h(6).rounded(R.full).bg(TONES.success[0])))
+          .child(this.done ?? (this.show || s?.live ? "live" : pages ? `${this.page + 1} / ${pages.length}` : ""))))
+      .when(Boolean(pages), (x) => x.child(Tabs.new("pages").flex_none().px(SP.md).border_b(1).border_color(t.border).child(h_flex().gap(SP.xs).flex_wrap().children(pages.map((p, i) => { const on = i === this.page;
+        return Tab.new(`tab-${i}`).selected(on).px(SP.md).py(SP.sm).text_size(12).cursor_pointer().border_b(2).border_color(on ? t.accent : t.background).text_color(on ? t.foreground : t.dim)
+          .when(on, (y) => y.font_semibold()).hover((y) => y.text_color(t.foreground)).on_click((_e, cx) => { this.page = i; this.dd = null; cx.notify(); }).child(p.title ?? `Page ${i + 1}`); })))))
       .child(v_flex().id("sv-scroll").flex_1().min_h(0).overflow_y_scrollbar().p(14).child(v_flex().w_full().max_w(820).gap(16)
         .when(Boolean(s?.description) && (!pages || this.page === 0), (x) => x.child(div().text_size(13).whitespace_normal().text_color(t.muted).child(md(s.description))))
         .when(!s && !this.err, (x) => x.child(div().text_color(t.dim).child("Loading…")))
