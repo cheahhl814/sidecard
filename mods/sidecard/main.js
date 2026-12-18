@@ -5,6 +5,7 @@ import { View, div, image, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, CalendarState, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { theme, props, readTextFile, writeTextFile, run, checking, settings, exec, home } from "herdr";
 import { startComment, renderComment } from "./comment.js";
+import { safe } from "./safe.js"; // markdown sanitiser for untrusted text
 
 export const KINDS = ["choice", "multi", "dropdown", "image_choice", "text", "textarea", "number", "checkbox", "rating", "scale", "slider", "date", "time", "datetime", "ranking", "grid", "info", "section", "image", "chart", "progress", "table", "metric", "steps", "code", "map", "video", "row", "card"];
 const DISPLAY = new Set(["info", "section", "image", "chart", "progress", "table", "metric", "steps", "code", "video"]);
@@ -233,15 +234,12 @@ export default class Sidecard extends View {
       .text_color(on ? t.background : t.foreground).text_size(11.5).cursor_pointer().when(Boolean(w), (x) => x.w(w).text_center()).on_click(click).child(label);
     const dot = (on, multi) => div().flex_none().w(14).h(14).rounded(multi ? 3 : 7).border_2().border_color(on ? t.accent : t.dim).bg(on ? t.accent : t.background);
     const box = (st, Cmp) => Cmp.new(st).px(8).py(5).rounded(6).border_1().border_color(t.border).text_size(12).text_color(t.foreground);
-    // read-only text is a selectable TextView so it can be selected and copied; ids only need to be unique within a render
+    // read-only text is a selectable TextView so it can be selected and copied; ids only need to be unique within a render, and html (t) and markdown (m) views use separate prefixes so a reused number never carries the other kind's state
     let tn = 0;
     const esc = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>").replace(/ {2}/g, "&nbsp; ");
     const sel = (x) => TextView.html(`t${tn++}`, esc(x)).selectable(true);
     // rich text: markdown (# headers, **bold**, *italic*, ~~strike~~, `code`, links, lists, quotes) plus ++underline++
-    // Untrusted text may reach here: raw HTML/autolinks are escaped, images are never loaded, and only http(s) link targets survive.
-    const safe = (x) => String(x).replace(/</g, "&lt;").replace(/!(?=\[)/g, "&#33;").replace(/\]:/g, "]&#58;").replace(/\]\(\s*(?!https?:\/\/)[^)]*\)?/g, "]")
-      .replace(/\+\+(?=\S)(.+?)(?<=\S)\+\+/g, "<u>$1</u>"); // entities stay inert after any number of backslashes; `]:` break kills reference definitions
-    const md = (x) => TextView.markdown(`t${tn++}`, safe(x)).selectable(true).scrollable(false).w_full();
+    const md = (x) => TextView.markdown(`m${tn++}`, safe(x)).selectable(true).scrollable(false).w_full();
     const sub = (txt) => div().text_size(11).text_color(t.dim).child(sel(txt));
 
     const calendar = (f) => {
@@ -324,7 +322,8 @@ export default class Sidecard extends View {
     const table = (f) => {
       const numeric = f.columns.map((_, i) => f.rows.length > 0 && f.rows.every((r) => typeof r[i] === "number"));
       // column width follows content: longest cell (header counted), clamped, as a share of the row
-      const wt = f.columns.map((c, i) => Math.min(44, Math.max(numeric[i] ? 4 : 8, String(c).length, ...f.rows.map((r) => String(r[i] ?? "").length)))), tot = wt.reduce((a, b) => a + b, 0);
+      const w1 = (x) => { const v = String(x ?? ""); return v.replace(/[*_~`+]/g, "").length * (v.includes("`") ? 1.9 : 1); }; // markdown marks take no room; code is wider
+      const wt = f.columns.map((c, i) => Math.min(44, Math.max(numeric[i] ? 4 : 8, w1(c), ...f.rows.map((r) => w1(r[i]))))), tot = wt.reduce((a, b) => a + b, 0);
       const line = (cells, head) => h_flex().items_start().when(head, (x) => x.bg(t.hover)).when(!head, (x) => x.border_t(1).border_color(t.border))
         .children(f.columns.map((_, i) => div().w(`${(wt[i] / tot) * 100}%`).flex_none().min_w(0).px(8).py(4).text_size(12.5).whitespace_normal().when(head, (x) => x.font_semibold()).when(numeric[i], (x) => x.text_right()).child(head ? sel(cells[i] ?? "") : md(cells[i] ?? ""))));
       return v_flex().rounded(6).border_1().border_color(t.border).overflow_hidden().child(line(f.columns, true)).children(f.rows.map((r) => line(r, false)));
