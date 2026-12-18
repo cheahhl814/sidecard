@@ -13,6 +13,7 @@ eq("++u++ and `++c++`", "<u>u</u> and `++c++`");
 eq("`a\n\n<img src=x>`", "`a\n\n&lt;img src=x>`");     // span across a blank line: not trusted
 eq("`a\n> <img src=x>`", "`a\n> &lt;img src=x>`"); eq("| `a | <img src=x>` |", "| `a | &lt;img src=x>` |");
 eq("```\n<img>\n```", "```\n&lt;img>\n```");
-for (const t of ["`a\n\n<img src=x>`", "`a\n# h\n<img src=x>`", "| `a | <img src=x>` |", "`a\r\n\r\n<img src=x>`","\\`<img src=x>`", "\\`<img src=x>\\`", "`a\\`<img src=x>`", "`` ` `<img src=x> ``", "`<x>` <img src=x>", "\\<img src=x>", "\\\\<img src=x>", "```\n<img>\n``` <img src=x>", "`a` `<b>` `c <img src=x>"])
+eq("`a|` <img src=x> `", "`a|` &lt;img src=x> `"); eq("`a\n` <img src=x> `", "`a\n` &lt;img src=x> `"); eq("`ok <b>` and `a|b` <i> `", "`ok &lt;b>` and `a|b` &lt;i> `");
+for (const t of ["`a|` <img src=x> `", "`a\n` <img src=x> `", "`a|` `<img src=x>`","`a\n\n<img src=x>`", "`a\n# h\n<img src=x>`", "| `a | <img src=x>` |", "`a\r\n\r\n<img src=x>`","\\`<img src=x>`", "\\`<img src=x>\\`", "`a\\`<img src=x>`", "`` ` `<img src=x> ``", "`<x>` <img src=x>", "\\<img src=x>", "\\\\<img src=x>", "```\n<img>\n``` <img src=x>", "`a` `<b>` `c <img src=x>"])
   assert.ok(!raw(safe(t)) || /^`+/.test(t) && !raw(safe(t).replace(/`+[^`]*`+/g, "")), t);
 console.log("safe ok");

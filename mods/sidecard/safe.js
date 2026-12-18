@@ -16,7 +16,9 @@ export const safe = (x) => {
     while ((k = s.indexOf("`", k)) >= 0) { let e = k; while (s[e] === "`") e++; if (e - k === n) { close = k; break; } k = e; }
     // Only a one-line span without `|` is trusted as code: a newline can be a block boundary (blank line, #, >, list, fence) and a
     // table row splits cells on `|` even inside backticks, so the parser may not see a span there. Anything else stays text.
-    if (close < 0 || /[\n\r|]/.test(s.slice(j, close))) { text += s.slice(i, j); i = j; continue; }
+    // If one is ambiguous, pairing can no longer be trusted anywhere (the parser may pair the remaining backticks differently): escape it all.
+    if (close >= 0 && /[\n\r|]/.test(s.slice(j, close))) return clean(s);
+    if (close < 0) { text += s.slice(i, j); i = j; continue; } // no closing run: literal backticks
     out += clean(text) + s.slice(i, close + n); text = ""; i = close + n;
   }
   return out + clean(text);
