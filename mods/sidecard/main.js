@@ -238,7 +238,10 @@ export default class Sidecard extends View {
     const esc = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>").replace(/ {2}/g, "&nbsp; ");
     const sel = (x) => TextView.html(`t${tn++}`, esc(x)).selectable(true);
     // rich text: markdown (# headers, **bold**, *italic*, ~~strike~~, `code`, links, lists, quotes) plus ++underline++
-    const md = (x) => TextView.markdown(`t${tn++}`, String(x).replace(/\+\+(?=\S)(.+?)(?<=\S)\+\+/g, "<u>$1</u>")).selectable(true).scrollable(false).w_full();
+    // Untrusted text may reach here: raw HTML/autolinks are escaped, images are never loaded, and only http(s) link targets survive.
+    const safe = (x) => String(x).replace(/</g, "\\<").replace(/!\[/g, "\\![").replace(/\]\(\s*(?!https?:\/\/)[^)]*\)/g, "]()").replace(/^\s*\[[^\]]*\]:\s*(?!https?:\/\/).*$/gm, "")
+      .replace(/\+\+(?=\S)(.+?)(?<=\S)\+\+/g, "<u>$1</u>");
+    const md = (x) => TextView.markdown(`t${tn++}`, safe(x)).selectable(true).scrollable(false).w_full();
     const sub = (txt) => div().text_size(11).text_color(t.dim).child(sel(txt));
 
     const calendar = (f) => {
@@ -398,7 +401,7 @@ export default class Sidecard extends View {
             .child(div().absolute().left(w / 2 - 22).top(Math.round(w * 9 / 32) - 16).w(44).h(32).rounded(8).bg("#e03131").flex().items_center().justify_center().text_color("#ffffff").text_size(14).child("▶")),
             h_flex().gap(6).items_center().child(chip(`${f.id}-open`, "Play in browser", false, go)).when(Boolean(f.title), (x) => x.child(sub(f.title)))); }
         case "map": return wrap(...map(f));
-        case "chart": return wrap(chart(f));
+        case "chart": return wrap(f.type === "pie" ? chart(f) : div().w_full().child(chart(f))); // aligned parents shrink to content; bars need the full width
         case "progress": { const pct = Math.max(0, Math.min(1, Number(f.value) || 0)); return wrap(div().h(6).rounded(3).bg(t.border).child(div().h(6).rounded(3).bg(t.accent).w(`${Math.round(pct * 100)}%`)))
           .when(Boolean(f.text), (x) => x.child(sub(f.text))); }
         case "checkbox": return h_flex().id(`f-${f.id}`).gap(8).items_center().cursor_pointer().on_click(set(f.id, !this.val[f.id])).child(dot(this.val[f.id], true)).child(label);
@@ -451,7 +454,7 @@ export default class Sidecard extends View {
     const fields = s ? (pg ? pg.fields : s.fields).filter((f) => this.shown(f, vals)) : []; // top level; containers filter their own
     const last = !pages || this.page >= pages.length - 1;
     const acts = s ? (s.actions ?? (this.show || (s.live && !allFields(s).some((f) => !DISPLAY.has(f.kind))) ? [] : ACTIONS)) : [];
-    return v_flex().id("sidecard").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
+    return v_flex().id("sidecard").font_family("Noto Sans").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(14).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().font_semibold().child(s?.title ?? "Sidecard"))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(this.done ?? (this.show || s?.live ? "live" : pages ? `${this.page + 1} / ${pages.length}` : ""))))
