@@ -239,8 +239,8 @@ export default class Sidecard extends View {
     const sel = (x) => TextView.html(`t${tn++}`, esc(x)).selectable(true);
     // rich text: markdown (# headers, **bold**, *italic*, ~~strike~~, `code`, links, lists, quotes) plus ++underline++
     // Untrusted text may reach here: raw HTML/autolinks are escaped, images are never loaded, and only http(s) link targets survive.
-    const safe = (x) => String(x).replace(/</g, "\\<").replace(/!\[/g, "\\![").replace(/\]\(\s*(?!https?:\/\/)[^)]*\)/g, "]()").replace(/^\s*\[[^\]]*\]:\s*(?!https?:\/\/).*$/gm, "")
-      .replace(/\+\+(?=\S)(.+?)(?<=\S)\+\+/g, "<u>$1</u>");
+    const safe = (x) => String(x).replace(/</g, "&lt;").replace(/!(?=\[)/g, "&#33;").replace(/\]:/g, "]&#58;").replace(/\]\(\s*(?!https?:\/\/)[^)]*\)?/g, "]")
+      .replace(/\+\+(?=\S)(.+?)(?<=\S)\+\+/g, "<u>$1</u>"); // entities stay inert after any number of backslashes; `]:` break kills reference definitions
     const md = (x) => TextView.markdown(`t${tn++}`, safe(x)).selectable(true).scrollable(false).w_full();
     const sub = (txt) => div().text_size(11).text_color(t.dim).child(sel(txt));
 
