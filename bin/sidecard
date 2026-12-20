@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """sidecard ask SPEC.json [--timeout S]  open a form pane (waits for the answer; no limit unless --timeout) beside the focused pane; print the answers as JSON.
 sidecard show SPEC.json                  open a live card (no buttons) and return; rewrite SPEC.json to update it.
+sidecard check SPEC.json                 check a live card's spec after rewriting it; prints {"ok": true} or the error.
 Exit: 0 answered, 2 bad spec, 3 timed out (pane stays open; the JSON names result_file, in a private temp dir), 4 could not open."""
 import json, os, subprocess, sys, time
 
-import hashlib, re, shutil, stat, tempfile, urllib.parse, urllib.request
-KINDS = {"choice", "multi", "dropdown", "image_choice", "text", "textarea", "number", "checkbox", "rating", "scale", "slider", "date", "time", "datetime",
-         "ranking", "grid", "info", "section", "image", "video", "chart", "progress",
-         "table", "metric", "steps", "code", "map", "row", "card"}  # keep in sync with mods/sidecard/main.js
+import difflib, hashlib, re, shutil, stat, tempfile, urllib.parse, urllib.request
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"}
 MAX_IMAGE = 20 * 1024 * 1024
 CONTAINERS = {"row", "card"}  # layout only: hold "fields", need no id
@@ -19,35 +17,203 @@ def bad(msg):
 
 def nodes(items):
     for f in items:
+        if not isinstance(f, dict): bad(f"a field must be an object, got {f!r}")
         yield f
-        if f.get("kind") in CONTAINERS: yield from nodes(f.get("fields") or [])
+        if f.get("kind") in CONTAINERS and isinstance(f.get("fields"), list): yield from nodes(f["fields"])
 
 def fields(spec):
     """Every field, containers included."""
-    top = [f for p in spec["pages"] for f in p.get("fields", [])] if "pages" in spec else spec.get("fields", [])
+    top = [f for p in spec["pages"] for f in p.get("fields", [])] if spec.get("pages") else spec.get("fields") or []
     return list(nodes(top))
 
-def check(spec):
+# ---- The spec rules. This is their only copy: the mod runs `sidecard check` when a live card's file changes.
+NUM, STR, BOOL = "a number", "text", "true or false"
+def is_a(v, want):
+    """Does v have the wanted type? `want` is NUM/STR/BOOL, a set of allowed values, or a function."""
+    if isinstance(want, set): return isinstance(v, str) and v in want
+    if callable(want): return want(v)
+    if want == BOOL: return isinstance(v, bool)
+    if want == NUM: return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf")
+    return isinstance(v, str)
+def a_list(v): return isinstance(v, list)
+def anything(v): return True
+def nums(v): return isinstance(v, list) and all(x is None or is_a(x, NUM) for x in v)
+WORDS = {a_list: "a list", anything: "a value", nums: "a list of numbers"}
+def said(want): return "one of " + ", ".join(sorted(want)) if isinstance(want, set) else WORDS.get(want, want)
+
+TONE = {"info", "success", "warning", "danger", "note"}
+FORMAT = {"comma", "compact", "percent", "bytes", "ms"}
+GOOD = {"up", "down", "neutral"}
+CHARTS = {"bar", "hbar", "stack", "line", "area", "pie"}
+COMMON = {"id": STR, "kind": STR, "label": STR, "hint": STR, "showIf": lambda v: isinstance(v, dict), "align": {"left", "center", "right"}, "collapsible": BOOL, "collapsed": BOOL}
+WORDS[COMMON["showIf"]] = "an object {id, equals | in | not}"
+INPUT = {"required": BOOL, "default": anything}
+OPTIONS = {**INPUT, "options": a_list}
+TEXT = {**INPUT, "placeholder": STR, "rules": lambda v: isinstance(v, dict)}
+WORDS[TEXT["rules"]] = "an object"
+SIZE = {"width": NUM, "height": NUM}
+KEYS = {  # what each kind takes besides COMMON
+    "choice": {**OPTIONS, "other": BOOL}, "multi": {**OPTIONS, "other": BOOL}, "dropdown": {**OPTIONS, "placeholder": STR}, "ranking": OPTIONS,
+    "image_choice": {**OPTIONS, **SIZE, "multi": BOOL}, "text": TEXT, "textarea": TEXT, "number": {**INPUT, "placeholder": STR, "min": NUM, "max": NUM},
+    "checkbox": {**INPUT, "style": {"switch", "box"}}, "rating": {**INPUT, "max": NUM}, "scale": {**INPUT, "min": NUM, "max": NUM, "minLabel": STR, "maxLabel": STR},
+    "slider": {**INPUT, "min": NUM, "max": NUM, "step": NUM}, "date": {**INPUT, "range": BOOL},
+    "time": {**INPUT, "format": {"12", "24"}, "minuteStep": NUM}, "datetime": {**INPUT, "format": {"12", "24"}, "minuteStep": NUM},
+    "grid": {**INPUT, "rows": a_list, "cols": a_list}, "edit_table": {"required": BOOL, "columns": a_list, "rows": a_list, "addRows": BOOL},
+    "info": {"value": STR, "tone": TONE}, "section": {"tone": TONE}, "image": {**SIZE, "src": STR, "caption": STR}, "video": {"url": STR, "title": STR, "width": NUM, "src": STR},
+    "chart": {"type": CHARTS, "data": a_list, "labels": a_list, "series": a_list, "stacked": BOOL, "references": a_list, "xLabel": STR, "yLabel": STR, "format": FORMAT, "height": NUM, "color": STR},
+    "progress": {"value": NUM, "text": STR, "tone": TONE},
+    "table": {"columns": a_list, "rows": a_list, "search": BOOL, "pageSize": NUM, "totals": lambda v: isinstance(v, dict)},
+    "metric": {"value": anything, "unit": STR, "delta": anything, "previous": NUM, "format": FORMAT, "goodWhen": GOOD, "trend": nums},
+    "steps": {"steps": a_list}, "code": {"value": anything, "language": STR},
+    "map": {**SIZE, "required": BOOL, "center": STR, "markers": a_list, "zoom": NUM}, "row": {"fields": a_list}, "card": {"fields": a_list}}
+WORDS[KEYS["table"]["totals"]] = 'an object {column: "sum" | "average"}'
+KINDS = set(KEYS)
+DISPLAY = {"info", "section", "image", "video", "chart", "progress", "table", "metric", "steps", "code"}  # no answer
+
+def keys(where, obj, allowed, need=()):
+    """Reject anything misspelled, missing or of the wrong type: a silent typo costs the agent far more than a retry."""
+    if not isinstance(obj, dict): bad(f"{where}: must be an object")
+    for k, v in obj.items():
+        if k not in allowed:
+            near = difflib.get_close_matches(k, allowed, 1)
+            bad(f"{where}: unknown key {k!r}" + (f"; did you mean {near[0]!r}?" if near else f"; use {', '.join(sorted(allowed))}"))
+        if v is not None and not is_a(v, allowed[k]): bad(f"{where}: {k} must be {said(allowed[k])}")
+    for k in need:
+        if obj.get(k) is None: bad(f"{where}: {k} required")
+
+def labels(f): return [o if isinstance(o, str) else o["label"] for o in f["options"]]
+def is_date(v):
+    try: return isinstance(v, str) and len(v) == 10 and bool(time.strptime(v, "%Y-%m-%d"))
+    except ValueError: return False
+
+def check_chart(at, f):
+    kind = f.get("type") or "bar"
+    if bool(f.get("data")) == bool(f.get("series")): bad(f"{at}: give data [{{label, value}}] for one series, or labels and series [{{name, values}}] for several")
+    if f.get("data"):
+        for n, d in enumerate(f["data"], 1): keys(f"{at}: data {n}", d, {"label": STR, "value": NUM, "color": STR}, ("label", "value"))
+        values = [d["value"] for d in f["data"]]
+    else:
+        if kind in ("pie", "stack"): bad(f"{at}: {kind} takes data [{{label, value}}], not series")
+        if not f.get("labels"): bad(f"{at}: labels required with series")
+        if len(f["series"]) > 8: bad(f"{at}: at most 8 series can be told apart; group the rest or use several charts")
+        for n, s in enumerate(f["series"], 1):
+            keys(f"{at}: series {n}", s, {"name": STR, "values": nums, "color": STR}, ("name", "values"))
+            if len(s["values"]) != len(f["labels"]): bad(f"{at}: series {s['name']!r} has {len(s['values'])} values for {len(f['labels'])} labels (use null for a gap)")
+        values = [v for s in f["series"] for v in s["values"] if v is not None]
+    if f.get("stacked") and kind not in ("bar", "area"): bad(f"{at}: stacked works with bar and area")
+    if (f.get("stacked") or kind in ("pie", "stack")) and any(v < 0 for v in values): bad(f"{at}: parts of a whole cannot be negative")
+    if f.get("references") and kind not in ("bar", "line", "area"): bad(f"{at}: references work with bar, line and area")
+    for n, r in enumerate(f.get("references") or [], 1): keys(f"{at}: reference {n}", r, {"label": STR, "value": NUM}, ("label", "value"))
+    for c in [f.get("color")] + [x.get("color") for x in f.get("data") or f["series"]]:
+        if c is not None and not re.fullmatch(r"#[0-9a-fA-F]{6}", c): bad(f"{at}: color must look like #3366cc, got {c!r}")
+
+def check_table(at, f):
+    cols = []
+    for n, c in enumerate(f["columns"], 1):
+        if not isinstance(c, str): keys(f"{at}: column {n}", c, {"label": STR, "kind": {"text", "bar", "delta", "sparkline"}, "format": FORMAT, "goodWhen": GOOD}, ("label",))
+        cols.append({"label": c} if isinstance(c, str) else c)
+    for n, r in enumerate(f["rows"], 1):
+        if not isinstance(r, list): bad(f"{at}: rows must be a list of lists")
+        if len(r) != len(cols): bad(f"{at}: row {n} has {len(r)} cells for {len(cols)} columns")
+        for c, v in zip(cols, r):
+            kind = c.get("kind")
+            if v is None: continue
+            if kind == "sparkline" and not nums(v): bad(f"{at}: row {n}, {c['label']}: a sparkline cell is a list of numbers")
+            if kind in ("bar", "delta") and not is_a(v, NUM): bad(f"{at}: row {n}, {c['label']}: a {kind} cell is a number")
+            if kind != "sparkline" and isinstance(v, (list, dict)): bad(f"{at}: row {n}, {c['label']}: must be text or a number")
+    names = [c["label"] for c in cols]
+    for k, how in (f.get("totals") or {}).items():
+        if k not in names: bad(f"{at}: totals names {k!r}, which is not a column")
+        if how not in ("sum", "average"): bad(f'{at}: totals {k!r} must be "sum" or "average"')
+    if f.get("pageSize") is not None and not (isinstance(f["pageSize"], int) and f["pageSize"] >= 1): bad(f"{at}: pageSize must be a whole number from 1")
+
+def check_edit_table(at, f):
+    cols = {}
+    for n, c in enumerate(f["columns"], 1):
+        keys(f"{at}: column {n}", c, {"key": STR, "label": STR, "type": {"text", "number", "date", "select", "url", "checkbox"}, "options": a_list, "required": BOOL, "width": NUM}, ("key",))
+        if c["key"] in cols: bad(f"{at}: column key {c['key']!r} used twice")
+        if c.get("type") == "select" and not (c.get("options") and all(isinstance(o, str) for o in c["options"])): bad(f"{at}: column {c['key']!r} needs options, a list of text")
+        cols[c["key"]] = c
+    want = {"number": NUM, "checkbox": BOOL}
+    for n, r in enumerate(f.get("rows") or [], 1):
+        keys(f"{at}: row {n}", r, {k: want.get(c.get("type"), STR) for k, c in cols.items()})
+        for k, v in r.items():
+            if v and cols[k].get("type") == "select" and v not in cols[k]["options"]: bad(f"{at}: row {n}: {v!r} is not an option of {k!r}")
+            if v and cols[k].get("type") == "date" and not is_date(v): bad(f"{at}: row {n}: {k} must be YYYY-MM-DD")
+
+def check_default(at, f):
+    k, d = f["kind"], f.get("default")
+    if d is None: return
+    if k in WITH_OPTIONS and not f.get("other"):
+        for x in d if isinstance(d, list) else [d]:
+            if x not in labels(f): bad(f"{at}: default {x!r} is not one of the options")
+    if k in ("number", "rating", "scale", "slider") and not is_a(d, NUM): bad(f"{at}: default must be a number")
+    if k == "checkbox" and not isinstance(d, bool): bad(f"{at}: default must be true or false")
+    if k == "date" and not (isinstance(d, list) and len(d) == 2 and all(map(is_date, d)) if f.get("range") else is_date(d)): bad(f"{at}: default must be " + ("[start, end], each " if f.get("range") else "") + "YYYY-MM-DD")
+
+def check_show_if(at, c, by_id):
+    keys(f"{at}: showIf", c, {"id": STR, "equals": anything, "in": a_list, "not": anything}, ("id",))
+    ops = [k for k in ("equals", "in", "not") if k in c]
+    if len(ops) != 1: bad(f"{at}: showIf needs exactly one of equals, in, not")
+    src = by_id.get(c["id"])
+    if src is None: bad(f"{at}: showIf names {c['id']!r}, which is not a field, so this would never show")
+    if src["kind"] in DISPLAY: bad(f"{at}: showIf names {c['id']!r}, which has no answer")
+    if src["kind"] in ("choice", "dropdown") and not src.get("other"):
+        for v in c["in"] if ops[0] == "in" else [c[ops[0]]]:
+            if v is not None and v not in labels(src): bad(f"{at}: showIf compares {c['id']!r} with {v!r}, which is not one of its options")
+
+def check_field(at, f):
+    k = f["kind"]
+    keys(at, f, {**COMMON, **KEYS[k]}, {"image": ("src",), "video": ("url",), "metric": ("value",), "code": ("value",), "steps": ("steps",)}.get(k, ()))
+    if k in WITH_OPTIONS:
+        if not f.get("options"): bad(f"{at}: options required")
+        for n, o in enumerate(f["options"], 1):
+            if not isinstance(o, str): keys(f"{at}: option {n}", o, {"label": STR, "description": STR, "recommended": BOOL, "image": STR}, ("label", "image") if k == "image_choice" else ("label",))
+            elif k == "image_choice": bad(f"{at}: option {n} needs label and image")
+        if len(set(labels(f))) != len(f["options"]): bad(f"{at}: two options have the same label")
+    if k == "grid" and not (f.get("rows") and f.get("cols")): bad(f"{at}: rows and cols required")
+    if k == "chart": check_chart(at, f)
+    if k == "video" and not re.search(r"^[\w-]{11}$|(?:v=|youtu\.be/|embed/|shorts/|live/)[\w-]{11}", f["url"]): bad(f"{at}: url must be a YouTube link or video id")
+    if k in ("table", "edit_table") and not f.get("columns"): bad(f"{at}: columns required")
+    if k == "table":
+        if not isinstance(f.get("rows"), list): bad(f"{at}: rows (a list of lists) required")
+        check_table(at, f)
+    if k == "edit_table": check_edit_table(at, f)
+    if k == "map" and not (f.get("center") or f.get("markers")): bad(f"{at}: center or markers required (an address or 'lat,lng')")
+    if k == "steps":
+        if not f["steps"]: bad(f"{at}: steps required, [{{label, status}}]")
+        for n, st in enumerate(f["steps"], 1): keys(f"{at}: step {n}", st, {"label": STR, "status": {"done", "active", "pending", "failed"}, "detail": STR}, ("label",))
+    if f.get("min") is not None and f.get("max") is not None and f["min"] > f["max"]: bad(f"{at}: min is larger than max")
+    if f.get("collapsible") and not f.get("label"): bad(f"{at}: collapsible needs a label to fold under")
+    if f.get("rules") is not None:
+        r = f["rules"]; keys(f"{at}: rules", r, {"email": BOOL, "url": BOOL, "minLength": NUM, "maxLength": NUM, "pattern": STR, "message": STR})
+        try: re.compile(r.get("pattern") or "")
+        except re.error as e: bad(f"{at}: pattern is not a valid regular expression: {e}")
+    check_default(at, f)
+
+def check(spec, show=False):
     if not isinstance(spec, dict) or not (isinstance(spec.get("fields"), list) or isinstance(spec.get("pages"), list)): bad("spec needs fields or pages")
-    if "pages" in spec and any(not isinstance(p.get("fields"), list) for p in spec["pages"]): bad("every page needs a fields array")
-    seen = set()
-    for f in fields(spec):
-        i = f.get("id"); k = f.get("kind")
-        if k in CONTAINERS:
-            if not isinstance(f.get("fields"), list): bad(f"{k}: fields array required")
-            continue
-        if not i or i in seen: bad(f"field id missing or duplicate: {i}")
-        seen.add(i)
-        if k not in KINDS: bad(f"field {i}: unknown kind {k}; use one of {sorted(KINDS)}")
-        if k in WITH_OPTIONS and not f.get("options"): bad(f"field {i}: options required")
-        if k == "grid" and not (f.get("rows") and f.get("cols")): bad(f"field {i}: rows and cols required")
-        if k == "chart" and not f.get("data"): bad(f"field {i}: data required, [{{label, value}}]")
-        if k == "image" and not f.get("src"): bad(f"field {i}: src required")
-        if k == "video" and not re.search(r"^[\w-]{11}$|(?:v=|youtu\.be/|embed/|shorts/|live/)[\w-]{11}", str(f.get("url", ""))): bad(f"field {i}: url must be a YouTube link or video id")
-        if k == "table" and not (f.get("columns") and isinstance(f.get("rows"), list) and all(isinstance(r, list) for r in f["rows"])): bad(f"field {i}: columns and rows (a list of lists) required")
-        if k == "map" and not (f.get("center") or f.get("markers")): bad(f"field {i}: center or markers required (an address or 'lat,lng')")
-        if k == "steps" and not f.get("steps"): bad(f"field {i}: steps required, [{{label, status}}]")
-        if k in ("metric", "code") and f.get("value") is None: bad(f"field {i}: value required")
+    keys("spec", spec, {"title": STR, "description": STR, "fields": a_list, "pages": a_list, "actions": a_list, "live": BOOL})
+    if spec.get("pages") is not None:
+        if not spec["pages"]: bad("pages is empty")
+        if spec.get("fields") is not None: bad("give fields or pages, not both")
+        for n, p in enumerate(spec["pages"], 1): keys(f"page {n}", p, {"title": STR, "fields": a_list}, ("fields",))
+    actions = spec.get("actions")
+    if actions is not None:
+        if not actions and not show: bad("actions is empty, so nothing could answer the form")
+        for n, a in enumerate(actions, 1): keys(f"action {n}", a, {"id": STR, "label": STR, "primary": BOOL, **({"message": STR} if show else {})}, ("id", "label"))
+        if len({a["id"] for a in actions}) != len(actions): bad("two actions have the same id")
+    by_id, every = {}, fields(spec)
+    for f in every:
+        k, i = f.get("kind"), f.get("id")
+        if not isinstance(k, str) or k not in KINDS:
+            near = difflib.get_close_matches(str(k), KINDS, 1); bad(f"field {i}: unknown kind {k}; " + (f"did you mean {near[0]}?" if near else f"use one of {sorted(KINDS)}"))
+        if k in CONTAINERS: keys(f"{k} {f.get('label') or ''}".strip(), f, {**COMMON, **KEYS[k]}, ("fields",)); continue
+        if not i or not isinstance(i, str) or i in by_id: bad(f"field id missing or duplicate: {i}")
+        by_id[i] = f
+    for i, f in by_id.items(): check_field(f"field {i}", f)
+    for f in every:
+        if f.get("showIf") is not None: check_show_if(f"field {f.get('id') or f.get('label') or f['kind']}", f["showIf"], by_id)
 
 def is_image(data):
     if data.startswith((b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"BM")) or (data[:4] == b"RIFF" and data[8:12] == b"WEBP"): return True
@@ -105,7 +271,7 @@ def sources(spec):
     """(holder, key) for every image path in the spec."""
     for f in fields(spec):
         if f.get("src"): yield f, "src"
-        for o in f.get("options", []):
+        for o in f.get("options") or []:
             if isinstance(o, dict) and o.get("image"): yield o, "image"
 
 def localize(path, spec):
@@ -115,10 +281,22 @@ def localize(path, spec):
         n = asset(holder[key]); changed |= n != holder[key]; holder[key] = n
     if changed: json.dump(spec, open(path, "w"), indent=1)
 
+def my_pane():
+    """The pane showing the terminal this command runs in, or None (then Herdr splits the focused one)."""
+    me = os.environ.get("HC_TERMINAL_ID")
+    if not me: return None
+    try:
+        spaces = json.loads(subprocess.run(["herdr-app", "ls"], capture_output=True, text=True, timeout=10).stdout)["spaces"]
+        return next((t["pane"] for s in spaces for tab in s["tabs"] for t in tab["terminals"] if t["terminal"] == me), None)
+    except Exception: return None
+
 def open_pane(path, show=False):
-    props = json.dumps({"spec": path, "show": show})
-    r = subprocess.run(["herdr-app", "do", "pane.split", "--direction", "right", "--mod", "sidecard", "--props", props], capture_output=True, text=True)
+    """Open the card beside the agent's own terminal, whatever is focused; return the new pane's id."""
+    props = json.dumps({"spec": path, "show": show, "terminal": os.environ.get("HC_TERMINAL_ID")}); mine = my_pane()
+    r = subprocess.run(["herdr-app", "do", "pane.split", "--direction", "right", *(["--pane", mine] if mine else []), "--mod", "sidecard", "--props", props], capture_output=True, text=True)
     if r.returncode: print(json.dumps({"error": "could not open pane", "detail": (r.stdout + r.stderr).strip()[-300:]})); sys.exit(4)
+    try: return json.loads(r.stdout)["pane"]
+    except Exception: return None
 
 def read_result(result):
     """Read the answer only if it is a regular file we own (no symlinks, no other user's file); else None."""
@@ -136,11 +314,15 @@ def main(a):
         try: print(json.dumps(geo(json.loads(a[1])))); return
         except Exception as e: bad(f"cannot find place: {e}")
     if len(a) == 6 and a[0] == "tiles": print(json.dumps(tiles(*map(int, a[1:])))); return
+    if len(a) == 2 and a[0] == "check":
+        try: spec = json.load(open(a[1]))
+        except Exception as e: bad(f"spec is missing or not valid JSON: {e}")
+        check(spec, show=True); print(json.dumps({"ok": True})); return
     if len(a) < 2 or a[0] not in ("ask", "show"): print(__doc__); sys.exit(2)
     path = os.path.abspath(a[1]); timeout = float(a[a.index("--timeout") + 1]) if "--timeout" in a else None  # no limit unless asked
     try: spec = json.load(open(path))
     except Exception as e: bad(f"cannot read spec: {e}")
-    check(spec)
+    check(spec, show=a[0] == "show")
     if a[0] == "show":  # live panel: the agent keeps rewriting `path`, so the mod reads it directly; no answer is read back
         # The mod resolves images on every reread, so the agent's file is never rewritten; here they are only checked.
         # The card rereads this file and acts on it, so nobody else may be able to write it.
@@ -153,12 +335,13 @@ def main(a):
         for holder, key in sources(spec):
             if not holder[key].startswith(("/", "~", "http://", "https://", "data/sidecard/")): bad(f"show needs an absolute image path or URL, got {holder[key]}")
             asset(holder[key])
-        open_pane(path, show=True); print(json.dumps({"opened": path})); return
+        print(json.dumps({"opened": path, "pane": open_pane(path, show=True)})); return
     # ask: a private 0700 directory per call, so nobody else can plant, swap or read the spec or the answer
     work = tempfile.mkdtemp(prefix="sidecard-"); priv = os.path.join(work, "spec.json")
     json.dump(spec, open(priv, "w"), indent=1); localize(priv, spec)
     result = priv + ".result.json"
-    open_pane(priv)
+    pane = open_pane(priv)
+    if pane: open(priv + ".pane", "w").write(pane)  # the form closes this pane when it is done, not whichever has the focus
     end = time.time() + timeout if timeout else float("inf")
     while time.time() < end:
         got = read_result(result)

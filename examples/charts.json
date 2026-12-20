@@ -1,0 +1,10 @@
+{"title": "Charts", "fields": [
+  {"id": "multi", "kind": "chart", "type": "line", "label": "Latency by release", "yLabel": "p95", "format": "ms", "labels": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5"],
+   "series": [{"name": "api", "values": [180, 210, 190, null, 240, 225]}, {"name": "worker", "values": [420, 380, 360, 350, 310, 290]}], "references": [{"label": "Target", "value": 300}]},
+  {"id": "grouped", "kind": "chart", "type": "bar", "label": "Change in tests", "labels": ["core", "cli", "mod", "docs"],
+   "series": [{"name": "added", "values": [24, 12, 18, 3]}, {"name": "net", "values": [10, -6, 18, -3]}]},
+  {"id": "area", "kind": "chart", "type": "area", "stacked": true, "label": "Build time", "format": "ms", "labels": ["Mon", "Tue", "Wed", "Thu", "Fri"],
+   "series": [{"name": "compile", "values": [41000, 43000, 39000, 36000, 35000]}, {"name": "test", "values": [62000, 70000, 66000, 58000, 51000]}, {"name": "package", "values": [9000, 9500, 9000, 8800, 8700]}]},
+  {"id": "one", "kind": "chart", "type": "bar", "label": "Profit by quarter", "format": "compact", "data": [{"label": "Q1", "value": 12400}, {"label": "Q2", "value": -3100}, {"label": "Q3", "value": 8800}, {"label": "Q4", "value": 15200}]},
+  {"id": "h", "kind": "chart", "type": "hbar", "label": "Bundle size", "format": "bytes", "labels": ["react-dom and friends", "app", "vendor"], "series": [{"name": "before", "values": [142000, 88000, 51000]}, {"name": "after", "values": [139000, 61000, 50500]}]}
+]}

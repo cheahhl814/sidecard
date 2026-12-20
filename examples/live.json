@@ -1,0 +1,10 @@
+{"title": "Release 1.5", "fields": [
+  {"kind": "row", "fields": [
+    {"id": "p95", "kind": "metric", "label": "p95 latency", "value": 225, "format": "ms", "previous": 240, "goodWhen": "down", "trend": [180, 210, 190, 205, 240, 225]},
+    {"id": "users", "kind": "metric", "label": "Active users", "value": 12900, "format": "compact", "previous": 11800, "goodWhen": "up", "trend": [9, 10, 10.5, 11, 11.8, 12.9]},
+    {"id": "err", "kind": "metric", "label": "Error rate", "value": 0.014, "format": "percent", "previous": 0.009, "goodWhen": "down"}]},
+  {"id": "svc", "kind": "table", "label": "Services", "search": true, "pageSize": 5, "totals": {"Requests": "sum", "Change": "average"},
+   "columns": ["Service", "Status", {"label": "Requests", "kind": "bar", "format": "compact"}, {"label": "Change", "kind": "delta", "format": "percent", "goodWhen": "up"}, {"label": "Trend", "kind": "sparkline"}],
+   "rows": [["auth", "ok", 48200, 0.04, [3, 4, 4, 5]], ["billing", "warn", 9100, -0.12, [6, 5, 5, 4]], ["search", "ok", 120400, 0.21, [2, 3, 5, 8]], ["mail", "failed", 800, -0.4, [5, 4, 2, 1]], ["export", "ok", 2300, 0, [2, 2, 2, 2]], ["`cron`", "pending", 120, 0.02, [1, 1, 2, 1]]]},
+  {"id": "fix", "kind": "code", "label": "Suggested fix", "language": "typescript", "value": "export async function send(mail: Mail): Promise<void> {\n  // retry twice, then give up\n  for (let i = 0; i < 3; i++) {\n    if (await deliver(mail)) return;\n  }\n  throw new Error(\"mail failed\");\n}"}],
+ "actions": [{"id": "fix", "label": "Apply the fix", "primary": true, "message": "Apply the suggested fix to the mail service and rerun its tests."}, {"id": "logs", "label": "Show me the logs"}, {"id": "why", "label": "Why did errors go up?"}]}

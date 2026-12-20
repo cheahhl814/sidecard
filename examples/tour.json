@@ -25,10 +25,10 @@
     {
      "id": "why",
      "kind": "textarea",
-     "label": "Why? (appears only if you picked Dark)",
+     "label": "Why Rust? (appears only if you picked Rust)",
      "showIf": {
-      "id": "theme",
-      "equals": "Dark"
+      "id": "lang",
+      "equals": "Rust"
      }
     }
    ]

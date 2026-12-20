@@ -1,0 +1,8 @@
+{"title": "Review before import", "fields": [
+  {"id": "rows", "kind": "edit_table", "label": "Check these contacts", "hint": "Correct a cell, untick a row to skip it, or add one.", "required": true, "addRows": true,
+   "columns": [{"key": "use", "label": "Use", "type": "checkbox"}, {"key": "name", "label": "Name", "required": true}, {"key": "seats", "label": "Seats", "type": "number"}, {"key": "plan", "label": "Plan", "type": "select", "options": ["Free", "Team", "Business"]}, {"key": "start", "label": "Starts", "type": "date"}],
+   "rows": [{"use": true, "name": "Northwind", "seats": 12, "plan": "Team", "start": "2027-01-04"}, {"use": true, "name": "Contoso", "seats": 140, "plan": "Business"}, {"use": false, "name": "Test account", "seats": 1, "plan": "Free"}]},
+  {"id": "email", "kind": "text", "label": "Send the report to", "required": true, "placeholder": "name@example.com", "rules": {"email": true}},
+  {"id": "tag", "kind": "text", "label": "Release tag", "placeholder": "v1.5.0", "rules": {"pattern": "^v\\d+\\.\\d+\\.\\d+$", "message": "Use a tag like v1.5.0"}},
+  {"id": "window", "kind": "date", "range": true, "label": "Import window", "required": true, "default": ["2027-01-11", "2027-01-15"]}
+]}
