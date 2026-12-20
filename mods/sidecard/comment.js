@@ -40,7 +40,9 @@ export function startComment() {
 // Only ever into a running agent: in a plain shell the text would run as a command.
 export async function tellAgent(terminal, text) {
   if (!terminal || !agents().some((a) => a.address === terminal)) return "The agent is no longer running in that terminal.";
-  try { const sent = await hc(["send", terminal, text]); return sent.code === 0 ? null : `Could not send: ${(sent.stderr || "hc send failed").trim()}`; }
+  // Control characters could end the paste early and press keys in the terminal: only newlines and tabs may pass.
+  const plain = text.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+  try { const sent = await hc(["send", terminal, plain]); return sent.code === 0 ? null : `Could not send: ${(sent.stderr || "hc send failed").trim()}`; }
   catch (e) { return `Could not send: ${e?.message ?? e}`; }
 }
 

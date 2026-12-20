@@ -89,13 +89,12 @@ export default class Sidecard extends View {
       const raw = await readTextFile(this.path).catch(() => null);
       if (raw === this.raw) return;
       this.raw = raw;
-      // One copy of the spec rules: the CLI's. It reads the file itself, so a rewrite in between is left to the next reread.
+      // One copy of the spec rules: the CLI's. It also checks who can write the file, and what it prints is what is drawn; `raw` only tells that the file changed.
       let s = null, err = "";
       try {
-        const r = await exec(CLI(), ["check", this.path]);
+        const r = await exec(CLI(), ["load", this.path]);
         if (r.code !== 0) err = JSON.parse(r.stdout || "{}").error ?? (r.stderr || "could not check the spec").trim();
-        else if (await readTextFile(this.path).catch(() => null) !== raw) { if (this.raw === raw) this.raw = undefined; return; }
-        else s = JSON.parse(raw);
+        else s = JSON.parse(r.stdout);
       } catch (e) { err = `Cannot check the spec: ${String(e?.message ?? e).trim()}`; }
       if (s) err = await this.localize(s);
       if (raw !== this.raw) return; // a newer reread started while images were copying
@@ -283,7 +282,7 @@ export default class Sidecard extends View {
     const answers = Object.keys(data).length ? `\n${JSON.stringify(data)}` : "";
     cx.spawn(async (cx) => {
       const err = await tellAgent(this.terminal, `Sidecard "${this.spec.title ?? "card"}", button "${id}": ${a.message ?? a.label}${answers}`);
-      this.telling = false; this.err = err ?? ""; this.note = err ? "" : `Sent: ${a.label}`; if (!err) this.tried = false;
+      this.telling = false; this.err = err ?? ""; this.note = err ? "" : `Sent: ${a.message ?? a.label}`; if (!err) this.tried = false;
       cx.notify();
       await cx.sleep(4000); this.note = ""; cx.notify();
     });
@@ -567,9 +566,9 @@ export default class Sidecard extends View {
       .child(h_flex().h(42).flex_none().px(14).items_center().border_b(1).border_color(t.border)
         .gap(SP.sm).child(div().w(8).h(8).flex_none().rounded(R.full).bg(TONE.info))
         .child(div().flex_1().min_w(0).truncate().font_semibold().child(s?.title ?? "Sidecard"))
-        .child(h_flex().flex_none().gap(5).items_center().text_size(11).text_color(t.dim)
+        .child(h_flex().flex_none().max_w("60%").gap(5).items_center().text_size(11).text_color(t.dim)
           .when(!this.done && (this.show || s?.live), (x) => x.child(div().w(6).h(6).rounded(R.full).bg(TONE.success)))
-          .child(this.done || this.note || (this.show || s?.live ? "live" : pages ? `${this.page + 1} / ${pages.length}` : ""))))
+          .child(div().min_w(0).truncate().child(this.done || this.note || (this.show || s?.live ? "live" : pages ? `${this.page + 1} / ${pages.length}` : "")))))
       .when(Boolean(pages), (x) => x.child(Tabs.new("pages").flex_none().px(SP.md).border_b(1).border_color(t.border).child(h_flex().gap(SP.xs).flex_wrap().children(pages.map((p, i) => { const on = i === this.page;
         return Tab.new(`tab-${i}`).selected(on).px(SP.md).py(SP.sm).text_size(12).cursor_pointer().border_b(2).border_color(on ? t.accent : t.background).text_color(on ? t.foreground : t.dim)
           .when(on, (y) => y.font_semibold()).hover((y) => y.text_color(t.foreground)).on_click((_e, cx) => { this.page = i; this.dd = null; cx.notify(); }).child(p.title ?? `Page ${i + 1}`); })))))
@@ -583,6 +582,7 @@ export default class Sidecard extends View {
       .when((acts.length > 0 || !last) && !this.done, (x) => x.child(h_flex().flex_none().flex_wrap().gap(8).p(12).border_t(1).border_color(t.border)
         .when(this.page > 0, (y) => y.child(btn("back", "‹ Back", (_e, cx) => { this.page--; this.dd = null; cx.notify(); })))
         .when(!last, (y) => y.child(btn("next", "Next ›", (_e, cx) => { this.page++; this.dd = null; cx.notify(); }, true)))
-        .children(acts.filter((a) => last || !a.primary).map((a) => btn(`act-${a.id}`, a.label, (_e, cx) => this.finish(a.id, cx), a.primary)))));
+        .children(acts.filter((a) => last || !a.primary).map((a) => btn(`act-${a.id}`, a.label, (_e, cx) => this.finish(a.id, cx), a.primary)
+          .when(this.show && Boolean(a.message), (x) => x.tooltip(`Sends: ${a.message}`).accessibility_label(`${a.label}. Sends: ${a.message}`))))));
   }
 }

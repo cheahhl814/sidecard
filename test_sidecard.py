@@ -70,4 +70,12 @@ tree = {"spaces": [{"tabs": [{"terminals": [{"terminal": "t1", "pane": "p1"}, {"
 sidecard.subprocess = type("S", (), {"run": staticmethod(lambda *a, **k: type("R", (), {"stdout": json.dumps(tree)}))})
 for me, pane in (("t2", "p2"), ("t9", None), ("", None)):
     os.environ["HC_TERMINAL_ID"] = me; assert sidecard.my_pane() == pane
+# a live card's file is refused when someone else could write it, on every reread too
+with tempfile.TemporaryDirectory() as d:
+    p = os.path.join(d, "s.json"); open(p, "w").write('{"fields": []}'); os.chmod(p, 0o600); assert sidecard.read_live(p) == {"fields": []}
+    link = os.path.join(d, "l.json"); os.symlink(p, link)
+    def refused(path):
+        try: sidecard.read_live(path); return False
+        except SystemExit as e: return e.code == 2
+    assert refused(link); os.chmod(p, 0o666); assert refused(p); os.chmod(p, 0o600); os.chmod(d, 0o777); assert refused(p); os.chmod(d, 0o700); assert refused(d)
 print("strict ok")
