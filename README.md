@@ -6,6 +6,8 @@
 
 A side pane for coding agents in [Herdr](https://herdr.app), for asking questions and for explaining results with tables, charts and diagrams. To ask, the agent writes a small JSON spec and runs `sidecard ask spec.json`. A native form opens beside its terminal, the person fills it in, and the answers come back as JSON on stdout — a blocking ask-user built from one Herdr mod and one script, with no MCP server.
 
+![A deployment form open beside an agent's terminal: a choice with a recommended option, a calendar and a switch](docs/img/form.png)
+
 ```text
 agent -> sidecard ask spec.json -> Herdr mod pane (pages, calendar, rating, charts...) -> spec.json.result.json -> stdout
 ```
@@ -59,6 +61,8 @@ The agent chooses between its built-in ask-user and this pane by the shape of th
 
 For one plain multiple-choice question or a permission prompt, the agent should use its built-in ask-user instead — sidecard is for 2+ questions (including ones the agent would otherwise type in chat), any non-choice field, content shown beside the controls, multi-tab questionnaires, or live status panels.
 
+<img src="docs/img/live.png" width="560" alt="A live card with three metrics, a sortable services table with bars and sparklines, a suggested code fix, and buttons that message the agent">
+
 ### CLI
 
 | Command | Behaviour | Exit codes |
@@ -97,6 +101,11 @@ All fields take `id`, `label`, and optional `hint`, `required`, `default`, and `
 | Map | `map` (OpenStreetMap, no key): `center` and/or `markers` (addresses or `lat,lng`), `zoom`, `width`, `height`. Drag to pan, scroll or `+`/`−` to zoom, click to drop a pin. In `ask` the answer is `[{lat, lng}, ...]` (your markers plus the person's pins); there is an "Open in OpenStreetMap" button |
 | Layout | `row` (side by side), `card` (bordered group); both hold `fields` and nest |
 
+<p>
+  <img src="docs/img/charts.png" align="top" width="49%" alt="A line chart with a target line, and a grouped bar chart">
+  <img src="docs/img/review.png" align="top" width="49%" alt="An editable table with checkboxes, text, number, plan and date columns, above a date range picker">
+</p>
+
 A top-level `actions` list (`[{id, label, primary}]`) replaces the Submit/Cancel buttons; the clicked id comes back as `action`. On a `show` card each button is sent to the agent as a message (`message`, or the label).
 
 **Diagrams** are images: the agent skill describes drawing them with [design-pack](https://github.com/cheahhl814/design-pack)'s SVG library (optional, not installed by `install.sh`) and showing the PNG in an `image` field.
@@ -104,6 +113,8 @@ A top-level `actions` list (`[{id, label, primary}]`) replaces the Submit/Cancel
 ## 🕘 History
 
 Every card is kept in `~/.local/share/sidecard/history/`, one private folder each, until you delete it: the questions, your answers and notes, and for a live card its latest content. Any later session, and any agent that can run `sidecard`, can list, read and reopen them. Put `"history": false` in a spec to keep that card out.
+
+<img src="docs/img/history.png" width="560" alt="A past form reopened with its answers and note, beside the History panel listing cards by day with their status">
 
 The **History panel** lists them with a search box. Click a card to reopen it beside the focused agent, or to go to it if it is already open there:
 
@@ -130,9 +141,10 @@ Select text in an agent's terminal, open the command palette, run **Comment on s
 ```text
 sidecard/
 ├── mods/sidecard/        # The Herdr mod: main.js (view), charts.js, logic.js (no GUI), safe.js (markdown), comment.js, history.js (the panel), mod.json
-├── bin/sidecard          # The CLI (ask, show, check) and the only copy of the spec rules
+├── bin/sidecard          # The CLI (ask, show, check, history, get, open, forget) and the only copy of the spec rules
 ├── skill/SKILL.md      # Agent skill: routing rules + full field reference
 ├── examples/           # Ready-to-run specs (basic, tour, show, decide, charts, live, review, …)
+├── docs/img/           # Screenshots for this README (sample data)
 ├── test_sidecard.py      # Spec validation check (also test_logic.mjs, test_safe.mjs)
 ├── install.sh          # Deploys mod + CLI + skill, runs herdr-app check
 └── README.md           # This file
