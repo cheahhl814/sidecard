@@ -6,7 +6,7 @@
 
 A side pane for coding agents in [Herdr](https://herdr.app), for asking questions and for explaining results with tables, charts and diagrams. To ask, the agent writes a small JSON spec and runs `sidecard ask spec.json`. A native form opens beside its terminal, the person fills it in, and the answers come back as JSON on stdout — a blocking ask-user built from one Herdr mod and one script, with no MCP server.
 
-![A deployment form open beside an agent's terminal: a choice with a recommended option, a calendar and a switch](docs/img/form.png)
+![A deployment form: a choice with a recommended option, a calendar and a switch](docs/img/form.png)
 
 ```text
 agent -> sidecard ask spec.json -> Herdr mod pane (pages, calendar, rating, charts...) -> spec.json.result.json -> stdout
@@ -81,7 +81,7 @@ Both commands accept the specs in [`examples/`](examples/): start with `sidecard
 
 1. The agent writes a JSON spec (`fields` for one form, or `pages` for Back/Next tabs) and runs `sidecard ask spec.json`.
 2. The CLI copies the spec into a private folder in the history and tells the Herdr mod to open a pane on that copy.
-3. The person fills the form and clicks Submit (or Cancel); the mod writes `spec.result.json` next to the private copy and closes its own pane. Until then a draft is kept there too, so a reload of the mod loses nothing.
+3. The person fills the form and clicks Submit (or Cancel); the mod writes `spec.json.result.json` next to the private copy and, once the CLI has read it, closes its own pane. If the agent had stopped waiting, the form says so and offers to send the answer as a message instead. Until then a draft is kept there too, so a reload of the mod loses nothing.
 4. The CLI reads the result — only if it is a regular file owned by the caller — and prints it to stdout.
 
 Image `src` values (local paths or URLs) are copied to `~/.config/herdr-app/data/sidecard/` and the spec is rewritten to point there.

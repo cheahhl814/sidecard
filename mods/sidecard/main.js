@@ -84,7 +84,7 @@ export default class Sidecard extends View {
     this.made = new Set(); this.spec = null; this.err = ""; this.done = null; this.raw = null; this.page = 0; this.dd = null; this.acc = {};
     this.mp = {}; this.pick = {}; this.other = {}; this.text = {}; this.val = {}; this.cal = {}; this.sl = {}; this.tm = {};
     this.fw = {}; this.tb = {}; this.ed = {}; this.code = {}; this.fh = {}; this.nt = {}; this.tried = false; this.note = ""; this.draft = null;
-    if (checking()) { this.spec = { ...FIXTURE, pages: [{ title: "All", fields: allFields(FIXTURE) }, { title: "Two", fields: [] }] }; this.build(cx); this.tried = true; this.nt.a.open = true; return; }
+    if (checking()) { this.spec = { ...FIXTURE, pages: [{ title: "All", fields: allFields(FIXTURE) }, { title: "Two", fields: [] }] }; this.build(cx); this.tried = this.late = this.nt.a.open = true; return; }
     this.load(cx);
     cx.timer.every(1500, (cx) => { if (this.done || (this.past && this.spec)) return; // a past card does not change
       if (this.show || this.spec?.live) this.load(cx); if (!this.show) this.saveDraft(cx); });
@@ -277,14 +277,25 @@ export default class Sidecard extends View {
     cx.spawn(async (cx) => {
       // Read the pane's id first: the CLI deletes the folder as soon as it has the answer.
       const pane = (await readTextFile(`${this.path}.pane`).catch(() => null))?.trim();
-      try { await writeTextFile(`${this.path}.result.json`, JSON.stringify({ action, cancelled, data, ...(notes && { notes }) }, null, 2) + "\n", null); this.done = pane ? "Sent" : "Sent. You can close this pane"; }
+      try { await writeTextFile(`${this.path}.result.json`, JSON.stringify({ action, cancelled, data, ...(notes && { notes }) }, null, 2) + "\n", null); }
       catch (e) { this.done = null; this.err = `Could not write the answer: ${e?.message ?? e}`; cx.notify(); return; }
-      cx.notify();
+      // `sidecard ask` deletes the .pane file once it has read the answer. Still there after 3 s: nobody was waiting any more.
+      let taken = cancelled || !pane;
+      for (let i = 0; i < 12 && !taken; i++) { await cx.sleep(250); taken = await readTextFile(`${this.path}.pane`).then((x) => x === null, () => true); }
+      if (!taken) return this.unread(cx);
+      this.done = pane ? "Sent" : "Sent. You can close this pane"; cx.notify();
       await cx.sleep(600);
       if (pane) run("pane.close", { pane }); // never "the focused pane": that may be someone's terminal
     });
   }
 
+  // The answer is saved but its agent had stopped waiting. A form in the history turns into the reopened card it would be from there, with its Send button.
+  unread(cx) {
+    this.late = true; this.done = null;
+    if (this.path.includes("/sidecard/history/")) { this.past = "ask"; this.show = true; this.saved = this.path; this.answered = true; }
+    else this.done = "Not collected";
+    cx.notify();
+  }
   // Keeps what was sent from a card in its history entry; answers it replaces stay under `earlier`.
   async record(action, data, notes) {
     if (!this.saved) return;
@@ -307,7 +318,7 @@ export default class Sidecard extends View {
     cx.spawn(async (cx) => {
       const err = await tellAgent(this.terminal, `Sidecard "${title}"${from}, ${what}${answers}${this.past ? `\nFull card: sidecard get ${this.cardId}` : ""}`);
       if (!err) await this.record(id, data, notes).catch(() => {}); // sent already: a failure to keep it must not look like a failure to send
-      this.telling = false; this.err = err ?? ""; this.note = err ? "" : `Sent: ${a.message ?? a.label}`; if (!err) this.tried = false;
+      this.telling = false; this.err = err ?? ""; this.note = err ? "" : `Sent: ${a.message ?? a.label}`; if (!err) this.tried = this.late = false;
       cx.notify();
       await cx.sleep(4000); this.note = ""; cx.notify();
     });
@@ -613,6 +624,8 @@ export default class Sidecard extends View {
         .when(!s && !this.err, (x) => x.child(div().text_color(t.dim).child("Loading…")))
         .children(fields.map(field))))
       .when(checking(), (x) => x.child(renderHistory(this.hist, t)))
+      .when(Boolean(this.late), (x) => x.child(div().id("late").role("alert").flex_none().px(14).py(8).bg(tint(TONE.warning, "22")).border_t(1).border_color(TONE.warning).text_size(12).whitespace_normal()
+        .child(`⚠ The agent had stopped waiting, so it has not seen this. ${!this.past ? "This form is not kept in History, so tell the agent yourself." : to ? "Your answer is saved in History; press the button below to send it." : "Your answer is saved in History; open it there beside an agent to send it."}`)))
       .when(Boolean(this.err), (x) => x.child(div().flex_none().px(14).py(8).bg(tint(TONE.danger, "22")).border_t(1).border_color(TONE.danger).text_size(12).text_color(t.foreground).whitespace_normal().child(`⚠ ${this.err}`)))
       .when(bad.length > 0 && !this.done, (x) => x.child(div().flex_none().px(14).py(8).bg(tint(TONE.danger, "22")).border_t(1).border_color(TONE.danger).text_size(12).whitespace_normal()
         .child(`⚠ ${bad.length === 1 ? "One answer needs" : `${bad.length} answers need`} fixing: ${allFields(s).filter((f) => errs[f.id]).map((f) => f.label ?? f.id).join(", ")}`)))
