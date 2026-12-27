@@ -16,6 +16,7 @@ agent -> sidecard ask spec.json -> Herdr mod pane (pages, calendar, rating, char
 - [Usage](#-usage)
 - [How it works](#-how-it-works)
 - [Field kinds](#-field-kinds)
+- [History](#-history)
 - [Comment on selection](#-comment-on-selection)
 - [Repository layout](#-repository-layout)
 - [Hard guarantees](#-hard-guarantees)
@@ -62,8 +63,12 @@ For one plain multiple-choice question or a permission prompt, the agent should 
 
 | Command | Behaviour | Exit codes |
 |:--------|:----------|:-----------|
-| `sidecard ask SPEC [--timeout S]` | Copy the spec into a private (0700) temp dir, open the pane on that copy, wait (no limit unless `--timeout`; run it in the background from an agent), print `{action, cancelled, data}` | 0 answered · 2 bad spec · 3 timed out, only with `--timeout` (pane stays open; the JSON names `result_file`) · 4 could not open |
+| `sidecard ask SPEC [--timeout S]` | Copy the spec into a private (0700) history folder, open the pane on that copy, wait (no limit unless `--timeout`; run it in the background from an agent), print `{action, cancelled, data}`, plus `notes` if any were written | 0 answered · 2 bad spec · 3 timed out, only with `--timeout` (pane stays open; the JSON names `result_file`) · 4 could not open |
 | `sidecard show SPEC` | Open a live card on SPEC itself and return immediately; rewrite the spec to update it. Its `actions`, if any, are typed into the agent's terminal when clicked | 0 opened · 2 bad spec · 4 could not open |
+| `sidecard history [WORDS]` | List past cards as JSON, newest first; with words, only the cards containing all of them | 0 |
+| `sidecard get ID` | Print one past card: its spec, answers and notes | 0 · 2 no such card |
+| `sidecard open ID` | Reopen a past card beside this terminal with its answers filled in; the person can send it to this agent | 0 opened · 2 no such card · 4 could not open |
+| `sidecard forget ID` | Delete a past card for good (refused while an agent waits for it) | 0 · 2 |
 | `sidecard check SPEC` | Check a spec, for use after rewriting a live card | 0 fine · 2 bad spec |
 
 Both commands accept the specs in [`examples/`](examples/): start with `sidecard ask examples/tour.json`, or `sidecard show examples/show.json`; `sidecard ask examples/decide.json` (run from the repository root) shows images, image choices and custom buttons. `examples/charts.json`, `live.json` (with `show`) and `review.json` show the charts, a live card with buttons, and an editable table. Tests: `python3 test_sidecard.py`, `node test_logic.mjs`, `node test_safe.mjs`.
@@ -71,7 +76,7 @@ Both commands accept the specs in [`examples/`](examples/): start with `sidecard
 ## 🧭 How it works
 
 1. The agent writes a JSON spec (`fields` for one form, or `pages` for Back/Next tabs) and runs `sidecard ask spec.json`.
-2. The CLI copies the spec into a private temp dir and tells the Herdr mod to open a pane on that copy.
+2. The CLI copies the spec into a private folder in the history and tells the Herdr mod to open a pane on that copy.
 3. The person fills the form and clicks Submit (or Cancel); the mod writes `spec.result.json` next to the private copy and closes its own pane. Until then a draft is kept there too, so a reload of the mod loses nothing.
 4. The CLI reads the result — only if it is a regular file owned by the caller — and prints it to stdout.
 
@@ -79,7 +84,7 @@ Image `src` values (local paths or URLs) are copied to `~/.config/herdr-app/data
 
 ## 📋 Field kinds
 
-All fields take `id`, `label`, and optional `hint`, `required`, `default`, and `showIf` conditions; `pages` gives multi-tab forms with Back/Next.
+All fields take `id`, `label`, and optional `hint`, `required`, `default`, and `showIf` conditions; `note: true` puts an "Add a note" link under any question, and what the person writes comes back in `notes`, keyed by field id; `pages` gives multi-tab forms with Back/Next.
 
 | Group | Kinds |
 |:------|:------|
@@ -96,6 +101,24 @@ A top-level `actions` list (`[{id, label, primary}]`) replaces the Submit/Cancel
 
 **Diagrams** are images: the agent skill describes drawing them with [design-pack](https://github.com/cheahhl814/design-pack)'s SVG library (optional, not installed by `install.sh`) and showing the PNG in an `image` field.
 
+## 🕘 History
+
+Every card is kept in `~/.local/share/sidecard/history/`, one private folder each, until you delete it: the questions, your answers and notes, and for a live card its latest content. Any later session, and any agent that can run `sidecard`, can list, read and reopen them. Put `"history": false` in a spec to keep that card out.
+
+The **History panel** lists them with a search box. Click a card to reopen it beside the focused agent, or to go to it if it is already open there:
+
+- **An agent is still waiting:** the form itself comes back, even if its pane was closed, and the answer goes to that agent.
+- **Any other form:** it opens with your answers filled in. Read it, or change them and press **Send to …** to give it to the agent you opened it beside. Earlier answers are kept with the card.
+- **A live card:** it opens as it last looked, and its buttons message the agent you opened it beside.
+
+Open the panel in a tab with **Sidecard history** in the command palette. To dock it in a layout that has the `tabs-dock` bar, add this to `panels` in `~/.config/herdr-app/dock/panels.json`:
+
+```json
+{ "id": "dock-sidecard", "label": "History", "icon": "mods/sidecard/history.svg", "mod": "sidecard", "props": { "history": true } }
+```
+
+In any other layout, add a block with `"content": { "mod": "sidecard", "props": { "history": true } }`.
+
 ## 💬 Comment on selection
 
 Select text in an agent's terminal, open the command palette, run **Comment on selection**, write a note and send it. The agent receives the quoted text and your note as a message (`hc send`). The row and card layouts, the `metric`/`steps`/`table`/`code` kinds and this feature borrow ideas from [herdr-huddle](https://github.com/jotafurtado/herdr-huddle) by Jota Furtado (MIT).
@@ -106,7 +129,7 @@ Select text in an agent's terminal, open the command palette, run **Comment on s
 
 ```text
 sidecard/
-├── mods/sidecard/        # The Herdr mod: main.js (view), charts.js, logic.js (no GUI), safe.js (markdown), comment.js, mod.json
+├── mods/sidecard/        # The Herdr mod: main.js (view), charts.js, logic.js (no GUI), safe.js (markdown), comment.js, history.js (the panel), mod.json
 ├── bin/sidecard          # The CLI (ask, show, check) and the only copy of the spec rules
 ├── skill/SKILL.md      # Agent skill: routing rules + full field reference
 ├── examples/           # Ready-to-run specs (basic, tour, show, decide, charts, live, review, …)
@@ -118,11 +141,11 @@ sidecard/
 ## 🔒 Hard guarantees
 
 - **No MCP server** — the pane is driven by a plain CLI call, so the Bash result acts as a blocking ask-user in any harness that can run a command.
-- **Private result path** — `sidecard ask` works inside a 0700 temp dir, and reads the result only if it is a regular file owned by the caller (no symlink following).
+- **Private result path** — `sidecard ask` works inside a 0700 folder, and reads the result only if it is a regular file owned by the caller (no symlink following).
 - **Explicit exit contract** — answered / bad spec / timed out / could not open are distinguishable without parsing prose; a timeout leaves the pane open and names the `result_file`.
 - **Cancelled means stop** — the result JSON carries `action` and `cancelled` so the agent never proceeds on a dismissed form.
 - **Show never blocks** — `sidecard show` returns at once; a click on one of its buttons arrives as a message.
-- **Only its own pane** — a card opens beside the agent's terminal and closes by its own id, whatever has the focus.
+- **Only its own pane** — a card opens beside the agent's terminal, or below a card already there so the terminal keeps its width, and closes by its own id, whatever has the focus.
 - **Strict specs** — unknown keys, wrong types and conditions that could never show are refused with the fix, not drawn wrongly.
 - **Messages only reach agents** — a comment or a button is sent only if a running agent owns that terminal, so it cannot run as a shell command.
 
@@ -131,7 +154,8 @@ sidecard/
 - Maps fetch tiles and geocode place names from OpenStreetMap's public servers (Nominatim, tile.openstreetmap.org): light use only, and they need network access.
 - Outside a Herdr terminal (no `HC_TERMINAL_ID`) the card opens beside the focused pane, and a live card's buttons have no agent to reach.
 - Long tables are paged rather than scrolled, because rows wrap to different heights.
-- Answers typed into a `show` card are not kept as a draft.
+- Answers typed into a `show` card are not kept as a draft; they are kept in the history once a button sends them.
+- History is plain text on your disk, readable by any program running as you.
 - `main.js` changes reload every open copy of the mod, including a pane someone is filling in; a form's answers come back from its draft.
 
 ## Provenance

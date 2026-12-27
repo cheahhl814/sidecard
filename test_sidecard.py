@@ -65,6 +65,8 @@ for want, got in [
     assert got and want in got, (want, got)
 assert why({"fields": [], "actions": []}, show=True) is None and why({"fields": [], "actions": [{"id": "a", "label": "A", "message": "m"}]}, show=True) is None
 assert field(**C, default="own answer", other=True) is None
+for k in sidecard.KINDS - sidecard.CONTAINERS: assert ("note" in sidecard.KEYS[k]) == (k not in sidecard.DISPLAY), k  # any question takes a note, nothing else does
+assert "unknown key 'note'" in field(kind="info", value="x", note=True) and "true or false" in field(**C, note="why") and field(**C, note=True) is None
 # the card opens beside the agent's own terminal, not whichever pane has the focus
 tree = {"spaces": [{"tabs": [{"terminals": [{"terminal": "t1", "pane": "p1"}, {"terminal": "t2", "pane": "p2"}]}]}]}
 sidecard.subprocess = type("S", (), {"run": staticmethod(lambda *a, **k: type("R", (), {"stdout": json.dumps(tree)}))})
@@ -79,3 +81,63 @@ with tempfile.TemporaryDirectory() as d:
         except SystemExit as e: return e.code == 2
     assert refused(link); os.chmod(p, 0o666); assert refused(p); os.chmod(p, 0o600); os.chmod(d, 0o777); assert refused(p); os.chmod(d, 0o700); assert refused(d)
 print("strict ok")
+
+# history: kept, searchable, readable by id; waiting only while the asking process lives; private forms and foreign ids stay out
+with tempfile.TemporaryDirectory() as d:
+    sidecard.HISTORY = os.path.join(d, "h"); sidecard.agent_name = lambda: "pi"; spec = {"title": "Deploy", "fields": [{"id": "t", "kind": "choice", "label": "Where?", "options": ["staging", "production"]}]}
+    assert sidecard.new_entry("ask", {**spec, "history": False}) is None and not os.path.exists(sidecard.HISTORY)
+    e = sidecard.new_entry("ask", spec); i = os.path.basename(e); json.dump(spec, open(os.path.join(e, "spec.json"), "w"))
+    assert os.stat(e).st_mode & 0o777 == 0o700 and os.stat(sidecard.HISTORY).st_mode & 0o777 == 0o700
+    sidecard.asking = lambda pid: pid == os.getpid(); assert sidecard.entry(i)["state"] == "waiting"
+    with contextlib.redirect_stdout(io.StringIO()):
+        try: sidecard.main(["forget", i]); raise AssertionError("deleted a form an agent waits for")
+        except SystemExit: pass
+    sidecard.asking = lambda pid: False; assert sidecard.entry(i)["state"] == "unanswered"
+    json.dump({"action": "submit", "cancelled": False, "data": {"t": "staging"}, "notes": {"t": "after 5pm"}}, open(os.path.join(e, "spec.json.result.json"), "w"))
+    got = sidecard.history(["5pm", "where"]); assert got["total"] == 1 and got["entries"][0]["answers"] == "staging · note: after 5pm" and got["entries"][0]["state"] == "answered", got
+    assert sidecard.history(["nowhere-in-it"])["total"] == 0
+    os.mkdir(os.path.join(sidecard.HISTORY, "junk")); assert sidecard.history([])["total"] == 1
+    # a live card is kept with the content it had, whatever later happens to the agent's file
+    s = sidecard.new_entry("show", spec); f = os.path.join(s, "spec.json"); live = os.path.join(d, "live.json"); json.dump({**spec, "title": "Two"}, open(live, "w")); os.chmod(live, 0o600)
+    with contextlib.redirect_stdout(io.StringIO()): sidecard.main(["load", live, f]); sidecard.main(["load", live, os.path.join(d, "elsewhere", "spec.json")])
+    assert sidecard.entry(os.path.basename(s))["spec"]["title"] == "Two" and sidecard.entry(os.path.basename(s))["state"] == "shown" and not os.path.exists(os.path.join(d, "elsewhere"))
+    with contextlib.redirect_stdout(io.StringIO()):
+        for wrong in ("../h", "junk", "", i + "/.."):
+            try: sidecard.main(["forget", wrong]); raise AssertionError(wrong)
+            except SystemExit as x: assert x.code == 2
+        sidecard.main(["forget", i])
+    assert not os.path.exists(e) and os.path.exists(s)
+# one damaged card must not hide the others, and can still be deleted; a card that could not open is not kept; web images are not fetched again on every update
+with tempfile.TemporaryDirectory() as d:
+    sidecard.HISTORY = os.path.join(d, "s", "h"); spec = {"title": "T", "fields": []}; real_run, real_asset = sidecard.subprocess, sidecard.asset
+    def run(*a):
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out): sidecard.main(list(a))
+        except SystemExit as e: return e.code, json.loads(out.getvalue())
+        return 0, json.loads(out.getvalue())
+    def kept():
+        e = sidecard.new_entry("show", spec); json.dump(spec, open(os.path.join(e, "spec.json"), "w")); return e
+    good, odd, torn = kept(), kept(), kept(); os.symlink("/etc/hostname", os.path.join(odd, "spec.json.result.json")); open(os.path.join(torn, "meta.json"), "w").write("{")
+    assert [e["id"] for e in run("history")[1]["entries"]] == [os.path.basename(good)]
+    assert run("get", os.path.basename(torn))[0] == 2 and "damaged" in run("open", os.path.basename(torn))[1]["error"] and run("forget", os.path.basename(torn))[0] == 0 and not os.path.exists(torn)
+    sidecard.subprocess = type("S", (), {"run": staticmethod(lambda *a, **k: type("R", (), {"stdout": "", "stderr": "no window", "returncode": 1}))}); n = len(os.listdir(sidecard.HISTORY))
+    f = os.path.join(d, "x.json"); json.dump(spec, open(f, "w")); os.chmod(f, 0o600); assert run("show", f)[0] == run("ask", f)[0] == 4 and len(os.listdir(sidecard.HISTORY)) == n
+    sidecard.asset = lambda src: 1 / 0; sidecard.snapshot({"fields": [{"id": "i", "kind": "image", "src": "https://example.com/a.png"}]}, os.path.join(good, "spec.json")); sidecard.subprocess, sidecard.asset = real_run, real_asset
+# cards stack below the ones beside the same terminal, the tallest first; closed ones are skipped; an open past card is not opened twice
+with tempfile.TemporaryDirectory() as d:
+    sidecard.HISTORY = os.path.join(d, "h"); os.environ["HC_TERMINAL_ID"] = "t1"; alive, calls = {"p1"}, []
+    def fake(cmd, **k):
+        out, code = json.dumps(tree), 0
+        if "do" in cmd:
+            pane = cmd[cmd.index("--pane") + 1]; code = int(pane not in alive)
+            if "pane.split" in cmd and not code: new = f"c{len(alive)}"; alive.add(new); calls.append((cmd[cmd.index("--direction") + 1], pane, new)); out = json.dumps({"pane": new})
+        return type("R", (), {"stdout": out, "stderr": "", "returncode": code})
+    sidecard.subprocess = type("S", (), {"run": staticmethod(fake)})
+    for _ in range(4): sidecard.open_pane("/x")
+    assert calls == [("right", "p1", "c1"), ("down", "c1", "c2"), ("down", "c1", "c3"), ("down", "c2", "c4")], calls
+    alive.clear(); alive.add("p1"); calls.clear(); sidecard.open_pane("/x"); assert calls[0][:2] == ("right", "p1") and len(calls) == 1
+    e = sidecard.new_entry("show", {"fields": []}); json.dump({"fields": []}, open(os.path.join(e, "spec.json"), "w")); i = os.path.basename(e)
+    n = len(calls); first = sidecard.reopen(i)["pane"]; assert sidecard.reopen(i)["pane"] == first and len(calls) == n + 1
+    alive.discard(first); sidecard.reopen(i); assert len(calls) == n + 2
+print("history ok")

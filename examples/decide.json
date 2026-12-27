@@ -2,7 +2,7 @@
  "description": "Images, image choices and custom buttons. Run from the repository root.",
  "fields": [
   {"id": "tree", "kind": "image", "label": "How the options branch", "src": "examples/img/decision-tree.png", "width": 500, "height": 281},
-  {"id": "view", "kind": "image_choice", "label": "Which view should the plan use?", "required": true, "options": [
+  {"id": "view", "kind": "image_choice", "label": "Which view should the plan use?", "hint": "It becomes the first picture in the plan. A pipeline suits steps done once; a cycle suits steps that repeat.", "required": true, "note": true, "options": [
    {"label": "Pipeline", "image": "examples/img/flow-pipeline.png"},
    {"label": "Cycle", "image": "examples/img/cycle-loop.png"}]},
   {"id": "note", "kind": "textarea", "label": "Anything to change?"}

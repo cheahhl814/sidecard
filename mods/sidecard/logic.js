@@ -31,6 +31,15 @@ const tableProblem = (f, rows) => {
   }
   return null;
 };
+// The notes to send, { id: text }: written ones only, and only for fields whose answer is sent too. Null when there are none.
+export const notesFor = (data, texts) => { const out = Object.entries(texts).map(([id, s]) => [id, s.trim()]).filter(([id, s]) => s && id in data); return out.length ? Object.fromEntries(out) : null; };
+// A heading for "YYYY-MM-DD HH:MM" in a list: Today, Yesterday, "22 Dec", or "22 Dec 2025" in another year.
+export const dayLabel = (when, now = new Date()) => {
+  const [y, m, d] = when.slice(0, 10).split("-").map(Number), ago = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(y, m - 1, d)) / 86400000);
+  return ago === 0 ? "Today" : ago === 1 ? "Yesterday" : `${d} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1]}${y === now.getFullYear() ? "" : ` ${y}`}`;
+};
+// The columns that do not fit in `have` px, by name.
+export const cutOff = (names, widths, have) => { let x = 0; return names.filter((_, i) => (x += widths[i]) > have + 1); };
 // A box's text as a number: null when blank, the text itself when it is not one.
 export const toNumber = (s) => { const x = s.trim(); return x === "" ? null : Number.isFinite(Number(x)) ? Number(x) : x; };
 // Range picking: the first click starts a range, the second ends it (either order), a third starts again.

@@ -1,6 +1,7 @@
 {
   "place": "none",
   "title": "Sidecard",
-  "palette": [{ "title": "Comment on selection", "command": "mod.open", "args": { "name": "sidecard" }, "words": "comment quote send agent sidecard" }],
+  "palette": [{ "title": "Comment on selection", "command": "mod.open", "args": { "name": "sidecard" }, "words": "comment quote send agent sidecard" },
+    { "title": "Sidecard history", "command": "tab.new", "args": { "name": "History", "mod": "sidecard", "props": { "history": true } }, "words": "history past cards answers sidecard" }],
   "overlay": { "kind": "dialog", "width": 460, "height": 0.6 }
 }

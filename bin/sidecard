@@ -2,14 +2,19 @@
 """sidecard ask SPEC.json [--timeout S]  open a form pane (waits for the answer; no limit unless --timeout) beside the focused pane; print the answers as JSON.
 sidecard show SPEC.json                  open a live card (no buttons) and return; rewrite SPEC.json to update it.
 sidecard check SPEC.json                 check a live card's spec after rewriting it; prints {"ok": true} or the error.
-Exit: 0 answered, 2 bad spec, 3 timed out (pane stays open; the JSON names result_file, in a private temp dir), 4 could not open."""
+sidecard history [WORDS]                 list past cards, newest first (WORDS: only those containing them all), with their ids and answers.
+sidecard get ID                          print one past card: its spec and the answers.
+sidecard open ID                         reopen a past card beside this terminal, answers filled in; the person can send it to this agent. Returns at once.
+sidecard forget ID                       delete a past card for good.
+Exit: 0 answered, 2 bad spec, 3 timed out (pane stays open; the JSON names result_file, in a private folder), 4 could not open."""
 import json, os, subprocess, sys, time
 
-import difflib, hashlib, re, shutil, stat, tempfile, urllib.parse, urllib.request
+import contextlib, copy, difflib, hashlib, io, re, secrets, shutil, stat, tempfile, urllib.parse, urllib.request
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"}
 MAX_IMAGE = 20 * 1024 * 1024
 CONTAINERS = {"row", "card"}  # layout only: hold "fields", need no id
 WITH_OPTIONS = {"choice", "multi", "dropdown", "image_choice", "ranking"}
+HISTORY = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "sidecard", "history")  # one private folder per card
 ASSETS = os.path.expanduser("~/.config/herdr-app/data/sidecard")  # the mod loads images relative to ~/.config/herdr-app
 
 def bad(msg):
@@ -47,7 +52,7 @@ GOOD = {"up", "down", "neutral"}
 CHARTS = {"bar", "hbar", "stack", "line", "area", "pie"}
 COMMON = {"id": STR, "kind": STR, "label": STR, "hint": STR, "showIf": lambda v: isinstance(v, dict), "align": {"left", "center", "right"}, "collapsible": BOOL, "collapsed": BOOL}
 WORDS[COMMON["showIf"]] = "an object {id, equals | in | not}"
-INPUT = {"required": BOOL, "default": anything}
+INPUT = {"required": BOOL, "default": anything, "note": BOOL}
 OPTIONS = {**INPUT, "options": a_list}
 TEXT = {**INPUT, "placeholder": STR, "rules": lambda v: isinstance(v, dict)}
 WORDS[TEXT["rules"]] = "an object"
@@ -58,14 +63,14 @@ KEYS = {  # what each kind takes besides COMMON
     "checkbox": {**INPUT, "style": {"switch", "box"}}, "rating": {**INPUT, "max": NUM}, "scale": {**INPUT, "min": NUM, "max": NUM, "minLabel": STR, "maxLabel": STR},
     "slider": {**INPUT, "min": NUM, "max": NUM, "step": NUM}, "date": {**INPUT, "range": BOOL},
     "time": {**INPUT, "format": {"12", "24"}, "minuteStep": NUM}, "datetime": {**INPUT, "format": {"12", "24"}, "minuteStep": NUM},
-    "grid": {**INPUT, "rows": a_list, "cols": a_list}, "edit_table": {"required": BOOL, "columns": a_list, "rows": a_list, "addRows": BOOL},
+    "grid": {**INPUT, "rows": a_list, "cols": a_list}, "edit_table": {"required": BOOL, "note": BOOL, "columns": a_list, "rows": a_list, "addRows": BOOL},
     "info": {"value": STR, "tone": TONE}, "section": {"tone": TONE}, "image": {**SIZE, "src": STR, "caption": STR}, "video": {"url": STR, "title": STR, "width": NUM, "src": STR},
     "chart": {"type": CHARTS, "data": a_list, "labels": a_list, "series": a_list, "stacked": BOOL, "references": a_list, "xLabel": STR, "yLabel": STR, "format": FORMAT, "height": NUM, "color": STR},
     "progress": {"value": NUM, "text": STR, "tone": TONE},
     "table": {"columns": a_list, "rows": a_list, "search": BOOL, "pageSize": NUM, "totals": lambda v: isinstance(v, dict)},
     "metric": {"value": anything, "unit": STR, "delta": anything, "previous": NUM, "format": FORMAT, "goodWhen": GOOD, "trend": nums},
     "steps": {"steps": a_list}, "code": {"value": anything, "language": STR},
-    "map": {**SIZE, "required": BOOL, "center": STR, "markers": a_list, "zoom": NUM}, "row": {"fields": a_list}, "card": {"fields": a_list}}
+    "map": {**SIZE, "required": BOOL, "note": BOOL, "center": STR, "markers": a_list, "zoom": NUM}, "row": {"fields": a_list}, "card": {"fields": a_list}}
 WORDS[KEYS["table"]["totals"]] = 'an object {column: "sum" | "average"}'
 KINDS = set(KEYS)
 DISPLAY = {"info", "section", "image", "video", "chart", "progress", "table", "metric", "steps", "code"}  # no answer
@@ -193,7 +198,7 @@ def check_field(at, f):
 
 def check(spec, show=False):
     if not isinstance(spec, dict) or not (isinstance(spec.get("fields"), list) or isinstance(spec.get("pages"), list)): bad("spec needs fields or pages")
-    keys("spec", spec, {"title": STR, "description": STR, "fields": a_list, "pages": a_list, "actions": a_list, "live": BOOL})
+    keys("spec", spec, {"title": STR, "description": STR, "fields": a_list, "pages": a_list, "actions": a_list, "live": BOOL, "history": BOOL})
     if spec.get("pages") is not None:
         if not spec["pages"]: bad("pages is empty")
         if spec.get("fields") is not None: bad("give fields or pages, not both")
@@ -290,13 +295,35 @@ def my_pane():
         return next((t["pane"] for s in spaces for tab in s["tabs"] for t in tab["terminals"] if t["terminal"] == me), None)
     except Exception: return None
 
-def open_pane(path, show=False):
-    """Open the card beside the agent's own terminal, whatever is focused; return the new pane's id."""
-    props = json.dumps({"spec": path, "show": show, "terminal": os.environ.get("HC_TERMINAL_ID")}); mine = my_pane()
-    r = subprocess.run(["herdr-app", "do", "pane.split", "--direction", "right", *(["--pane", mine] if mine else []), "--mod", "sidecard", "--props", props], capture_output=True, text=True)
+def open_pane(path, **props):
+    """Open the card beside the agent's own terminal, whatever is focused, or below a card already there, so the terminal keeps its width; return the new pane's id."""
+    me = os.environ.get("HC_TERMINAL_ID"); props = json.dumps({"spec": path, "terminal": me, **props})
+    def split(direction, pane): return subprocess.run(["herdr-app", "do", "pane.split", "--direction", direction, *(["--pane", pane] if pane else []), "--mod", "sidecard", "--props", props], capture_output=True, text=True)
+    cards = open_cards(me); r = None
+    while cards and me:
+        r = split("down", cards[0])
+        if r.returncode == 0: break
+        cards.pop(0)  # closed since
+    if not cards or not me: r = split("right", my_pane())
     if r.returncode: print(json.dumps({"error": "could not open pane", "detail": (r.stdout + r.stderr).strip()[-300:]})); sys.exit(4)
-    try: return json.loads(r.stdout)["pane"]
+    try: pane = json.loads(r.stdout)["pane"]
     except Exception: return None
+    if me: open_cards(me, cards[1:] + cards[:1] + [pane])  # the card just halved goes behind the taller ones
+    return pane
+
+def open_cards(terminal, panes=None):
+    """The card panes opened beside a terminal, the next one to split first. With `panes`, remember those. Some may be closed by now."""
+    file = os.path.join(os.path.dirname(HISTORY), "panes.json")
+    try: known = json.load(open(file)); known = known if isinstance(known, dict) else {}
+    except (OSError, ValueError): known = {}
+    if panes is None: return list(known.get(terminal) or [])
+    known.pop(terminal, None); known = dict(list(known.items())[-49:]); known[terminal] = panes[-8:]
+    with contextlib.suppress(OSError):  # only a layout hint: without it the next card opens to the right
+        os.makedirs(os.path.dirname(HISTORY), 0o700, exist_ok=True)
+        with open(file + ".new", "w") as f: json.dump(known, f)
+        os.replace(file + ".new", file)
+
+def focus_pane(pane): return bool(pane) and subprocess.run(["herdr-app", "do", "pane.focus", "--pane", pane], capture_output=True).returncode == 0
 
 def read_result(result):
     """Read the answer only if it is a regular file we own (no symlinks, no other user's file); else None."""
@@ -320,15 +347,130 @@ def read_live(path):
             return json.load(f)
     except (OSError, ValueError) as e: bad(f"spec is missing or not valid JSON: {e}")
 
+# ---- History: each card's folder holds meta.json, spec.json and, once answered, spec.json.result.json. `ask` works right in it, so nothing is lost when an agent stops waiting.
+def agent_name():
+    try: return json.loads(subprocess.run(["hc", "get", os.environ["HC_TERMINAL_ID"], "--json"], capture_output=True, text=True, timeout=5).stdout)["status"]["app"] or ""
+    except Exception: return ""
+
+def new_entry(kind, spec):
+    """A new folder in the history for this card; None if it asked not to be kept or the history cannot be written."""
+    if spec.get("history") is False: return None
+    d = os.path.join(HISTORY, time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2))
+    try:
+        os.makedirs(HISTORY, 0o700, exist_ok=True); os.mkdir(d, 0o700)
+        json.dump({"kind": kind, "cwd": os.getcwd(), "agent": agent_name(), "pid": os.getpid()}, open(os.path.join(d, "meta.json"), "w"))
+    except OSError: return None
+    return d
+
+def snapshot(spec, file):
+    """Keep a live card as it is now, with copies of its images, since the agent's own file may be temporary."""
+    spec = copy.deepcopy(spec)
+    for holder, key in sources(spec):
+        if holder[key].startswith(("http://", "https://")): continue  # still there later, and this runs on every update
+        try:
+            with contextlib.redirect_stdout(io.StringIO()): holder[key] = asset(holder[key])
+        except SystemExit: pass  # the live card itself reports an image that cannot be read
+    text = json.dumps(spec, indent=1)
+    with open(file + ".new", "w") as f: f.write(text)
+    os.replace(file + ".new", file)
+
+def entry_dir(i):
+    d = os.path.join(HISTORY, i)
+    if not re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{4}", i) or not os.path.isdir(d): bad(f"no card {i!r} in the history; `sidecard history` lists the ids")
+    return d
+
+def asking(pid):
+    """Is the `sidecard ask` that opened this form still waiting for it?"""
+    try: os.kill(pid, 0)
+    except (OSError, TypeError): return False
+    try: return b"sidecard" in open(f"/proc/{pid}/cmdline", "rb").read()  # the number may belong to another program by now
+    except OSError: return True
+
+def entry(i):
+    """{id, state, when, kind, cwd, agent, spec, result} of one kept card."""
+    d = os.path.join(HISTORY, i); meta = json.load(open(os.path.join(d, "meta.json"))); spec = json.load(open(os.path.join(d, "spec.json")))
+    text = read_result(os.path.join(d, "spec.json.result.json")); result = json.loads(text) if text else None
+    state = ("cancelled" if result.get("cancelled") else "answered") if result else "shown" if meta["kind"] == "show" else "waiting" if asking(meta.get("pid")) else "unanswered"
+    return {"id": i, "state": state, "when": f"{i[:4]}-{i[4:6]}-{i[6:8]} {i[9:11]}:{i[11:13]}", "kind": meta["kind"], "cwd": meta.get("cwd", ""), "agent": meta.get("agent", ""), "spec": spec, "result": result}
+
+def kept_card(i):
+    """entry(), or a plain error for a missing or damaged card."""
+    entry_dir(i)
+    try: return entry(i)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e: bad(f"card {i} is damaged and cannot be read ({e}); `sidecard forget {i}` deletes it")
+
+@contextlib.contextmanager
+def drop_if_unopened(kept):
+    """A card that never opened does not belong in the history."""
+    try: yield
+    except SystemExit:
+        if kept: shutil.rmtree(kept, ignore_errors=True)
+        raise
+
+def brief(e):
+    """One line of the list: what was asked and what was answered."""
+    asked = [f for f in fields(e["spec"]) if f.get("kind") not in DISPLAY | CONTAINERS]; names = {f["id"]: f.get("label") or f["id"] for f in asked}
+    said = [v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for v in ((e["result"] or {}).get("data") or {}).values() if v not in (None, "", [], {})]
+    notes = [f"note: {v}" for v in ((e["result"] or {}).get("notes") or {}).values()]
+    line = " · ".join(" ".join(x.split()) for x in said + notes)
+    return {"id": e["id"], "state": e["state"], "title": e["spec"].get("title") or next(iter(names.values()), "Untitled card"), "project": os.path.basename(e["cwd"]), "cwd": e["cwd"], "agent": e["agent"], "when": e["when"],
+            "answers": line if len(line) <= 200 else line[:199] + "…"}
+
+def history(words, limit=200):
+    os.makedirs(HISTORY, 0o700, exist_ok=True); found = []
+    for i in sorted(os.listdir(HISTORY), reverse=True):
+        try:
+            with contextlib.redirect_stdout(io.StringIO()): e = entry(i); b = brief(e)  # a damaged card is left out, without printing its error into the list
+            text = json.dumps([e["spec"], e["result"], b], ensure_ascii=False).lower()
+            if all(w in text for w in words): found.append(b)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, SystemExit): continue  # not a card, or one being written
+    return {"dir": HISTORY, "total": len(found), "entries": found[:limit]}
+
+def shown_in(path, pane):
+    """Remember, per terminal, the pane that shows a kept card."""
+    try: seen = json.load(open(path + ".open"))
+    except (OSError, ValueError): seen = {}
+    json.dump({**seen, os.environ.get("HC_TERMINAL_ID") or "": pane}, open(path + ".open", "w"))
+
+def reopen(i):
+    d = entry_dir(i); e = kept_card(i); path = os.path.join(d, "spec.json")
+    if e["state"] == "waiting":  # its agent still waits: show the form itself, so the answer goes to that agent
+        try: pane = open(path + ".pane").read().strip()
+        except OSError: pane = None
+        if not focus_pane(pane):
+            pane = open_pane(path, show=False)
+            if pane: open(path + ".pane", "w").write(pane)
+    else:  # already open beside this agent: go to it
+        me = os.environ.get("HC_TERMINAL_ID") or ""
+        try: seen = json.load(open(path + ".open"))
+        except (OSError, ValueError): seen = {}
+        pane = seen.get(me)
+        if not focus_pane(pane):
+            pane = open_pane(path, show=True, past=e["kind"], saved=path); shown_in(path, pane)
+    return {"opened": i, "state": e["state"], "pane": pane}
+
 def main(a):
+    if a and a[0] == "history": print(json.dumps(history(" ".join(a[1:]).lower().split()), ensure_ascii=False)); return
+    if len(a) == 2 and a[0] == "get": print(json.dumps(kept_card(a[1]), ensure_ascii=False, indent=1)); return
+    if len(a) == 2 and a[0] == "forget":
+        d = entry_dir(a[1])
+        try: waiting = entry(a[1])["state"] == "waiting"
+        except (OSError, ValueError, KeyError, TypeError, AttributeError): waiting = False  # damaged: deleting is all that can be done with it
+        if waiting: bad("an agent is waiting for this form; answer or cancel it first")
+        shutil.rmtree(d); print(json.dumps({"forgot": a[1]})); return
+    if len(a) in (2, 4) and a[0] == "open":
+        if len(a) == 4 and a[2] == "--terminal": os.environ["HC_TERMINAL_ID"] = a[3]  # the History panel names the agent to open it beside
+        print(json.dumps(reopen(a[1]))); return
     if len(a) == 2 and a[0] == "asset": print(asset(a[1])); return  # used by the mod for images in a live card
     if len(a) == 2 and a[0] == "geo":
         try: print(json.dumps(geo(json.loads(a[1])))); return
         except Exception as e: bad(f"cannot find place: {e}")
     if len(a) == 6 and a[0] == "tiles": print(json.dumps(tiles(*map(int, a[1:])))); return
-    if len(a) == 2 and a[0] in ("check", "load"):  # load: used by the mod, which draws exactly what was checked
+    if (len(a) == 2 and a[0] in ("check", "load")) or (len(a) == 3 and a[0] == "load"):  # load: used by the mod, which draws exactly what was checked
         spec = read_live(os.path.realpath(a[1]) if a[0] == "check" else a[1])
-        check(spec, show=True); print(json.dumps(spec if a[0] == "load" else {"ok": True})); return
+        check(spec, show=True)
+        if len(a) == 3 and os.path.dirname(os.path.dirname(a[2])) == HISTORY and os.path.isdir(os.path.dirname(a[2])): snapshot(spec, a[2])
+        print(json.dumps(spec if a[0] == "load" else {"ok": True})); return
     if len(a) < 2 or a[0] not in ("ask", "show"): print(__doc__); sys.exit(2)
     path = os.path.abspath(a[1]); timeout = float(a[a.index("--timeout") + 1]) if "--timeout" in a else None  # no limit unless asked
     if a[0] == "show": path = os.path.realpath(path); spec = read_live(path)  # open the card on the file checked here, not on a link that can be repointed
@@ -341,17 +483,27 @@ def main(a):
         for holder, key in sources(spec):
             if not holder[key].startswith(("/", "~", "http://", "https://", "data/sidecard/")): bad(f"show needs an absolute image path or URL, got {holder[key]}")
             asset(holder[key])
-        print(json.dumps({"opened": path, "pane": open_pane(path, show=True)})); return
-    # ask: a private 0700 directory per call, so nobody else can plant, swap or read the spec or the answer
-    work = tempfile.mkdtemp(prefix="sidecard-"); priv = os.path.join(work, "spec.json")
-    json.dump(spec, open(priv, "w"), indent=1); localize(priv, spec)
+        kept = new_entry("show", spec); saved = os.path.join(kept, "spec.json") if kept else None
+        if saved: snapshot(spec, saved)
+        with drop_if_unopened(kept): pane = open_pane(path, show=True, saved=saved)
+        if saved: shown_in(saved, pane)
+        print(json.dumps({"opened": path, "pane": pane, "id": kept and os.path.basename(kept)})); return
+    # ask: a private 0700 directory per call, so nobody else can plant, swap or read the spec or the answer; it stays as the history of the form
+    kept = new_entry("ask", spec); work = kept or tempfile.mkdtemp(prefix="sidecard-"); priv = os.path.join(work, "spec.json")
     result = priv + ".result.json"
-    pane = open_pane(priv)
+    with drop_if_unopened(work):
+        json.dump(spec, open(priv, "w"), indent=1); localize(priv, spec)
+        pane = open_pane(priv, show=False)
     if pane: open(priv + ".pane", "w").write(pane)  # the form closes this pane when it is done, not whichever has the focus
     end = time.time() + timeout if timeout else float("inf")
     while time.time() < end:
         got = read_result(result)
-        if got is not None: print(got); shutil.rmtree(work, ignore_errors=True); return
+        if got is not None:
+            print(got)
+            if not kept: shutil.rmtree(work, ignore_errors=True)
+            for end in (".pane", ".draft.json"):
+                with contextlib.suppress(OSError): os.remove(priv + end)
+            return
         time.sleep(0.3)
     print(json.dumps({"timeout": True, "result_file": result})); sys.exit(3)
 

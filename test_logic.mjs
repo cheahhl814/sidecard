@@ -25,4 +25,8 @@ eq(L.tableView(T, { q: "A" }), { rows: [["a", 9], ["a2", 9]], count: 2, page: 0,
 eq(["10 ms", "9 ms", "", "x"].sort((a, b) => L.compare(a, b)), ["9 ms", "10 ms", "x", ""]);
 for (const bg of ["#ffffff", "#17191d", "#c0c0c0"]) for (const c of ["#e5c07b", "#6fcf97", "#f0705f", "#696a6d", "#0000ff"]) assert(L.contrast(L.readable(c, bg), bg) >= 4.5, `${c} on ${bg}`);
 eq(L.readable("#ffffff18", "#ffffff"), "#ffffff18");
+eq(L.notesFor({ a: "x", b: null }, { a: " only after 5pm ", b: "  ", gone: "hidden field" }), { a: "only after 5pm" }); eq(L.notesFor({ a: 1 }, { a: "" }), null);
+const now = new Date(2027, 0, 1, 0, 30);
+eq(["2027-01-01 00:10", "2026-12-31 23:59", "2026-12-22 14:05", "2027-02-03 09:00"].map((w) => L.dayLabel(w, now)), ["Today", "Yesterday", "22 Dec 2026", "3 Feb"]);
+eq(L.cutOff(["a", "b", "c"], [100, 100, 100], 200), ["c"]); eq(L.cutOff(["a", "b"], [100, 100.4], 200), []);
 console.log("logic ok");

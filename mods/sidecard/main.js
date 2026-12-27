@@ -1,12 +1,14 @@
-// Sidecard: a form pane an agent fires from the shell (`sidecard ask spec.json`). Props: { spec: "/abs/spec.json", show, terminal }.
-// Spec: { title, description?, fields | pages:[{title, fields}], actions?, live? }. Answers -> <spec>.result.json { action, cancelled, data };
+// Sidecard: a form pane an agent fires from the shell (`sidecard ask spec.json`). Props: { spec: "/abs/spec.json", show, terminal, saved, past }, or { history: true } for the History panel.
+// `saved`: the card's copy in the history. `past`: a card reopened from there ("ask" or "show"), which can be sent to the agent it was opened beside.
+// Spec: { title, description?, fields | pages:[{title, fields}], actions?, live? }. Answers -> <spec>.result.json { action, cancelled, data, notes? };
 // on a `show` card an action is typed into the agent's terminal instead. The spec rules live in bin/sidecard (`sidecard check`), so they are not repeated here.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, Button, Radio, Checkbox, Popover, EditorState, Editor, Tabs, Tab, Switch, Progress, ProgressTrack, ProgressIndicator, Accordion, AccordionItem, AccordionHeader, AccordionPanel, AccordionTrigger, TextView, InputState, Input, TextareaState, Textarea, CalendarState, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
-import { theme, props, readTextFile, writeTextFile, run, checking, settings, exec, home } from "herdr";
+import { theme, props, readTextFile, writeTextFile, run, checking, settings, exec, home, agents } from "herdr";
 import { startComment, renderComment, tellAgent } from "./comment.js";
+import { startHistory, renderHistory, SAMPLE } from "./history.js";
 import { chart, spark } from "./charts.js";
-import { change, column, contrast, fmt, isDark, matches, palette, pickRange, problem, readable, signed, tableView, toNumber } from "./logic.js";
+import { change, column, contrast, cutOff, fmt, isDark, matches, notesFor, palette, pickRange, problem, readable, signed, tableView, toNumber } from "./logic.js";
 import { safe } from "./safe.js"; // markdown sanitiser for untrusted text
 // Local spacing and radius scale (the same names as gpui-base's tokens, which a mod cannot read: theme() only returns colors).
 const SP = { xs: 4, sm: 8, md: 12, lg: 16 }, R = { sm: 4, md: 6, lg: 8, full: 999 };
@@ -51,7 +53,7 @@ const nodes = (list) => list.flatMap((f) => (CONTAINERS.has(f.kind) ? [f, ...nod
 const leaves = (list, up) => list.flatMap((f) => { if (CONTAINERS.has(f.kind)) return leaves(f.fields ?? [], f.showIf ? [...up, f.showIf] : up); f._up = up; return [f]; });
 export const allFields = (s) => leaves(top(s), []);
 const FIXTURE = { title: "Check", pages: [{ title: "P1", fields: [
-  { id: "a", kind: "choice", label: "A", options: [{ label: "x", recommended: true }], other: true },
+  { id: "a", kind: "choice", label: "A", options: [{ label: "x", recommended: true }], other: true, note: true },
   { id: "dd", kind: "dropdown", label: "D", options: ["p", "q"] }, { id: "ic", kind: "image_choice", label: "I", options: [{ label: "i", image: "x.png" }] },
   { id: "n", kind: "number", label: "N", min: 0, max: 5 }, { id: "r", kind: "rating", label: "R", default: 3 }, { id: "sc", kind: "scale", label: "S", minLabel: "lo", maxLabel: "hi" },
   { id: "sl", kind: "slider", label: "Sl", min: 0, max: 10, default: 4 }, { id: "d", kind: "datetime", label: "D" }, { id: "t", kind: "time", label: "T" },
@@ -73,15 +75,19 @@ const FIXTURE = { title: "Check", pages: [{ title: "P1", fields: [
 export default class Sidecard extends View {
   init(p, cx) {
     this.path = p?.spec ?? props()?.spec; this.show = Boolean(p?.show ?? props()?.show); this.terminal = p?.terminal ?? props()?.terminal ?? null;
+    this.saved = p?.saved ?? props()?.saved ?? null; this.past = p?.past ?? props()?.past ?? null;
+    this.hist = p?.history ?? props()?.history ? startHistory(cx) : checking() ? startHistory(cx, SAMPLE) : null;
+    if (this.hist && !checking()) return;
     // Opened without a spec (the "Comment on selection" palette entry): comment mode.
     this.comment = !this.path && !checking() ? startComment() : null;
     if (this.comment) return;
     this.made = new Set(); this.spec = null; this.err = ""; this.done = null; this.raw = null; this.page = 0; this.dd = null; this.acc = {};
     this.mp = {}; this.pick = {}; this.other = {}; this.text = {}; this.val = {}; this.cal = {}; this.sl = {}; this.tm = {};
-    this.fw = {}; this.tb = {}; this.ed = {}; this.code = {}; this.fh = {}; this.tried = false; this.note = ""; this.draft = null;
-    if (checking()) { this.spec = { ...FIXTURE, pages: [{ title: "All", fields: allFields(FIXTURE) }, { title: "Two", fields: [] }] }; this.build(cx); this.tried = true; return; }
+    this.fw = {}; this.tb = {}; this.ed = {}; this.code = {}; this.fh = {}; this.nt = {}; this.tried = false; this.note = ""; this.draft = null;
+    if (checking()) { this.spec = { ...FIXTURE, pages: [{ title: "All", fields: allFields(FIXTURE) }, { title: "Two", fields: [] }] }; this.build(cx); this.tried = true; this.nt.a.open = true; return; }
     this.load(cx);
-    cx.timer.every(1500, (cx) => { if (this.done) return; if (this.show || this.spec?.live) this.load(cx); if (!this.show) this.saveDraft(cx); });
+    cx.timer.every(1500, (cx) => { if (this.done || (this.past && this.spec)) return; // a past card does not change
+      if (this.show || this.spec?.live) this.load(cx); if (!this.show) this.saveDraft(cx); });
   }
 
   load(cx) {
@@ -92,14 +98,14 @@ export default class Sidecard extends View {
       // One copy of the spec rules: the CLI's. It also checks who can write the file, and what it prints is what is drawn; `raw` only tells that the file changed.
       let s = null, err = "";
       try {
-        const r = await exec(CLI(), ["load", this.path]);
+        const r = await exec(CLI(), ["load", this.path, ...(this.saved && !this.past ? [this.saved] : [])]);
         if (r.code !== 0) err = JSON.parse(r.stdout || "{}").error ?? (r.stderr || "could not check the spec").trim();
         else s = JSON.parse(r.stdout);
       } catch (e) { err = `Cannot check the spec: ${String(e?.message ?? e).trim()}`; }
       if (s) err = await this.localize(s);
       if (raw !== this.raw) return; // a newer reread started while images were copying
       this.err = err;
-      if (s) { const first = !this.spec; this.spec = s; this.build(cx); if (first && !this.show) await this.loadDraft(); }
+      if (s) { const first = !this.spec; this.spec = s; this.build(cx); if (first && (!this.show || this.past)) await this.loadDraft(); }
       cx.notify();
     });
   }
@@ -107,16 +113,18 @@ export default class Sidecard extends View {
   // A form someone is filling in survives a reload of this mod or the app: its answers are kept beside the private copy of the spec, which the CLI deletes once answered.
   saveDraft(cx) {
     if (!this.spec || this.saving || this.draft === null) return;
-    const text = JSON.stringify({ page: this.page, vals: Object.fromEntries(allFields(this.spec).filter((f) => !DISPLAY.has(f.kind)).map((f) => [f.id, this.one(f)])) });
+    const text = JSON.stringify({ page: this.page, vals: Object.fromEntries(allFields(this.spec).filter((f) => !DISPLAY.has(f.kind)).map((f) => [f.id, this.one(f)])), notes: this.noteTexts() });
     if (text === this.draft) return;
     this.saving = true;
     cx.spawn(async () => { try { await writeTextFile(`${this.path}.draft.json`, text, this.draft || null); this.draft = text; } catch { this.draft = await readTextFile(`${this.path}.draft.json`).catch(() => "") ?? ""; } this.saving = false; });
   }
   async loadDraft() {
-    const text = await readTextFile(`${this.path}.draft.json`).catch(() => null);
+    const done = this.past ? await readTextFile(`${this.path}.result.json`).catch(() => null) : null; // a card from the history shows its answers
+    this.answered = Boolean(done);
+    const text = done ?? await readTextFile(`${this.path}.draft.json`).catch(() => null);
     this.draft = text ?? ""; // "": no draft yet
     if (!text) return;
-    try { const d = JSON.parse(text); for (const f of allFields(this.spec)) if (f.id in d.vals) this.put(f, d.vals[f.id]); this.page = d.page ?? 0; } catch { /* an unreadable draft is ignored */ }
+    try { const d = JSON.parse(text); d.vals ??= d.data ?? {}; for (const f of allFields(this.spec)) if (f.id in d.vals) this.put(f, d.vals[f.id]); for (const [id, s] of Object.entries(d.notes ?? {})) if (s && this.nt[id]) { this.nt[id].st.set_value(s); this.nt[id].open = true; } this.page = d.page ?? 0; } catch { /* an unreadable draft is ignored */ }
   }
 
   // Images a live card gained since it opened still have their original paths: copy them where the app can read them.
@@ -154,6 +162,7 @@ export default class Sidecard extends View {
     for (const f of allFields(this.spec)) {
       const opts = (f.options ?? []).map((o) => (typeof o === "string" ? { label: o } : o)); f.options = opts;
       if (f.kind === "code" && f.language) this.highlight(f);
+      if (f.note && !this.nt[f.id]) { const st = TextareaState.new({ placeholder: "Your note" }); st.set_auto_grow(2, 8); st.on("change", (_e, cx) => cx.notify()); this.nt[f.id] = { st, open: false }; }
       if (this.made.has(f.id)) continue;
       this.made.add(f.id);
       const changed = (_e, cx) => cx.notify();
@@ -247,26 +256,28 @@ export default class Sidecard extends View {
     return data;
   }
 
+  noteTexts() { return Object.fromEntries(allFields(this.spec).filter((f) => f.note && this.nt[f.id]).map((f) => [f.id, this.nt[f.id].st.value()])); }
+
   problems(data) {
     return allFields(this.spec).filter((f) => f.id in data).map((f) => ({ f, msg: problem(f, data[f.id]) })).filter((p) => p.msg);
   }
 
   finish(action, cx) {
     const cancelled = action === "cancel" && !this.show;
-    let data, bad;
-    try { data = this.collect(); bad = cancelled ? [] : this.problems(data); } catch (e) { this.err = `Internal error: ${e?.message ?? e}`; cx.notify(); return; }
+    let data, notes, bad;
+    try { data = this.collect(); notes = notesFor(data, this.noteTexts()); bad = cancelled ? [] : this.problems(data); } catch (e) { this.err = `Internal error: ${e?.message ?? e}`; cx.notify(); return; }
     this.err = "";
     if (bad.length) {
       this.tried = true; // from here on each field shows its own problem, and loses it as soon as it is fixed
       if (this.spec.pages) { const pi = this.spec.pages.findIndex((p) => leaves(p.fields, []).some((f) => f.id === bad[0].f.id)); if (pi >= 0) this.page = pi; }
       cx.notify(); return;
     }
-    if (this.show) return this.tell(action, data, cx);
+    if (this.show) return this.tell(action, data, notes, cx);
     this.done = "Sending…"; cx.notify();
     cx.spawn(async (cx) => {
       // Read the pane's id first: the CLI deletes the folder as soon as it has the answer.
       const pane = (await readTextFile(`${this.path}.pane`).catch(() => null))?.trim();
-      try { await writeTextFile(`${this.path}.result.json`, JSON.stringify({ action, cancelled, data }, null, 2) + "\n", null); this.done = pane ? "Sent" : "Sent. You can close this pane"; }
+      try { await writeTextFile(`${this.path}.result.json`, JSON.stringify({ action, cancelled, data, ...(notes && { notes }) }, null, 2) + "\n", null); this.done = pane ? "Sent" : "Sent. You can close this pane"; }
       catch (e) { this.done = null; this.err = `Could not write the answer: ${e?.message ?? e}`; cx.notify(); return; }
       cx.notify();
       await cx.sleep(600);
@@ -274,14 +285,28 @@ export default class Sidecard extends View {
     });
   }
 
+  // Keeps what was sent from a card in its history entry; answers it replaces stay under `earlier`.
+  async record(action, data, notes) {
+    if (!this.saved) return;
+    const file = `${this.saved}.result.json`, old = await readTextFile(file).catch(() => null);
+    const { earlier = [], ...last } = old ? JSON.parse(old) : {}, same = (x) => JSON.stringify([x.data, x.notes ?? null, this.past === "ask" || x.action]);
+    const now = { action, cancelled: false, data, ...(notes && { notes }) };
+    if (old && !last.cancelled && same(last) === same(now)) return;
+    await writeTextFile(file, JSON.stringify({ ...now, ...(old && { earlier: [last, ...earlier] }) }, null, 2) + "\n", old);
+    this.answered = true;
+  }
+  get cardId() { return this.saved?.split("/").at(-2) ?? ""; }
+
   // A button on a live card: typed into the agent's terminal as the person's message, with the card's answers if it has any.
-  tell(id, data, cx) {
-    const a = this.spec.actions.find((x) => x.id === id);
+  tell(id, data, notes, cx) {
+    const a = (this.spec.actions ?? []).find((x) => x.id === id) ?? { label: "answers" }, title = this.spec.title ?? "card";
+    const from = this.past ? ` from history (${this.cardId})` : "", what = this.past === "ask" ? "the person sends you this past form and its answers" : `button "${id}": ${a.message ?? a.label}`;
     if (this.telling) return;
     this.telling = true; this.note = "Sending…"; cx.notify();
-    const answers = Object.keys(data).length ? `\n${JSON.stringify(data)}` : "";
+    const answers = (Object.keys(data).length ? `\n${JSON.stringify(data)}` : "") + (notes ? `\nNotes: ${JSON.stringify(notes)}` : "");
     cx.spawn(async (cx) => {
-      const err = await tellAgent(this.terminal, `Sidecard "${this.spec.title ?? "card"}", button "${id}": ${a.message ?? a.label}${answers}`);
+      const err = await tellAgent(this.terminal, `Sidecard "${title}"${from}, ${what}${answers}${this.past ? `\nFull card: sidecard get ${this.cardId}` : ""}`);
+      if (!err) await this.record(id, data, notes).catch(() => {}); // sent already: a failure to keep it must not look like a failure to send
       this.telling = false; this.err = err ?? ""; this.note = err ? "" : `Sent: ${a.message ?? a.label}`; if (!err) this.tried = false;
       cx.notify();
       await cx.sleep(4000); this.note = ""; cx.notify();
@@ -290,6 +315,7 @@ export default class Sidecard extends View {
 
   render(cx) {
     if (this.comment) return renderComment(this.comment, cx);
+    if (this.hist && !checking()) return renderHistory(this.hist, look());
     const t = look(), TONE = t.tones, s = this.spec;
     const vals = s ? Object.fromEntries(allFields(s).filter((f) => !DISPLAY.has(f.kind)).map((f) => [f.id, this.one(f)])) : {};
     const errs = s && this.tried ? Object.fromEntries(this.problems(this.collect()).map((p) => [p.f.id, p.msg])) : {}, bad = Object.keys(errs);
@@ -396,15 +422,17 @@ export default class Sidecard extends View {
       const rows = this.ed[f.id], w = f.columns.map((c) => c.width ?? { checkbox: 64, number: 80, date: 108, select: 120 }[c.type] ?? 150), all = w.reduce((a, b) => a + b, 0);
       return fit(f.id, undefined, "left", (have) => { const k = Math.max(1, (have - 2 - (f.addRows ? 30 : 0)) / all); // spread over the pane; a narrower pane scrolls sideways
         const cell = (r, c, i) => { const id = `${f.id}-${r.k}-${c.key}`, x = r.c[c.key], at = div().w(w[i] * k).flex_none().p(3), name = `${c.label ?? c.key}, row ${rows.indexOf(r) + 1}`, put = (v) => { r.c[c.key] = v; };
-          if (c.type === "checkbox") return at.flex().justify_center().pt(8).child(Checkbox.new(id).accessibility_label(name).checked(Boolean(x)).cursor_pointer().rounded(5).border_1().border_color(t.background).focus(ring).on_change((v, cx) => { put(v); cx.notify(); }).child(dot(Boolean(x), true)));
+          if (c.type === "checkbox") return at.flex().justify_center().child(Checkbox.new(id).accessibility_label(name).checked(Boolean(x)).cursor_pointer().rounded(5).border_1().border_color(t.background).focus(ring).on_change((v, cx) => { put(v); cx.notify(); }).child(dot(Boolean(x), true)));
           if (c.type === "select") return at.child(menu(id, name, x || "Select…", c.options.map((o) => ({ value: o, label: o })), put, w[i] * k - 6));
           if (c.type === "date") return at.child(drop(id, trig(id, x || "Date…", `${name}: ${x ?? "no date"}`, !x).w(w[i] * k - 6), () => calendar(id, r.cal[c.key], x, (d) => { put(d); this.dd = null; })));
           return at.child(box(x, Input).accessibility_label(name)); };
+        const more = cutOff(f.columns.map((c) => c.label ?? c.key), w.map((x) => x * k), have - 2);
         return v_flex().w(have).gap(6).child(v_flex().id(`${f.id}-x`).w(have).overflow_x_scrollbar().rounded(6).border_1().border_color(t.border)
           .child(h_flex().min_w(all * k + (f.addRows ? 30 : 0)).bg(tint(t.accent, "26")).children(f.columns.map((c, i) => div().w(w[i] * k).flex_none().px(8).py(4).truncate().text_size(12).font_semibold().when(c.type === "checkbox", (x) => x.text_center()).child(`${c.label ?? c.key}${c.required ? " *" : ""}`))))
-          .children(rows.map((r) => h_flex().min_w(all * k + (f.addRows ? 30 : 0)).items_start().border_t(1).border_color(t.border).children(f.columns.map((c, i) => cell(r, c, i)))
-            .when(Boolean(f.addRows), (x) => x.child(press(`${f.id}-${r.k}-del`, `Delete row ${rows.indexOf(r) + 1}`, (_e, cx) => { this.ed[f.id] = rows.filter((y) => y !== r); cx.notify(); }).mt(6).w(24).h(22).flex_none().justify_center().rounded(4).border_1().border_color(t.background).text_size(12).text_color(t.dim).hover((y) => y.bg(t.hover).text_color(TONE.danger)).child("✕")))))
+          .children(rows.map((r) => h_flex().min_w(all * k + (f.addRows ? 30 : 0)).items_center().border_t(1).border_color(t.border).children(f.columns.map((c, i) => cell(r, c, i)))
+            .when(Boolean(f.addRows), (x) => x.child(press(`${f.id}-${r.k}-del`, `Delete row ${rows.indexOf(r) + 1}`, (_e, cx) => { this.ed[f.id] = rows.filter((y) => y !== r); cx.notify(); }).w(24).h(22).flex_none().justify_center().rounded(4).border_1().border_color(t.background).text_size(12).text_color(t.dim).hover((y) => y.bg(t.hover).text_color(TONE.danger)).child("✕")))))
           .when(!rows.length, (x) => x.child(div().p(10).text_size(12).text_color(t.dim).child("No rows"))))
+          .when(more.length > 0, (x) => x.child(sub(`Scroll the table sideways for ${more.join(", ")} →`)))
           .when(Boolean(f.addRows), (x) => x.child(h_flex().child(chip(`${f.id}-add`, "+ Add row", false, (_e, cx) => { rows.push(this.row(f, {})); cx.notify(); })))); });
     };
 
@@ -459,8 +487,14 @@ export default class Sidecard extends View {
         .child(h_flex().px(SP.md).py(SP.sm).gap(SP.sm).items_center().hover((x) => x.bg(t.hover))
           .child(div().w(12).flex_none().text_size(10).text_color(t.dim).child(open ? "▾" : "▸")).child(div().flex_1().min_w(0).text_size(12.5).font_semibold().child(sel(title))))).aria_level(3))
       .panel(AccordionPanel.new().child(div().p(SP.md).border_t(1).border_color(t.border).child(body))));
+    // `note: true` on a question: a link that opens a box for whatever the answer alone cannot say. Removing the note clears it.
+    const noteBox = (f) => { const n = this.nt[f.id], name = f.label ?? f.id;
+      const flip = (_e, cx) => { n.open = !n.open; if (n.open) n.st.focus(); else n.st.set_value(""); cx.notify(); };
+      const link = h_flex().child(press(`note-${f.id}`, n.open ? `Remove the note on ${name}` : `Add a note to ${name}`, flip).ml(-5).px(4).py(1).rounded(5).border_1().border_color(t.background).text_size(11).text_color(t.dim).hover((x) => x.bg(t.hover)).child(n.open ? "Remove note" : "+ Add a note"));
+      return v_flex().gap(4).when(n.open, (x) => x.child(box(n.st, Textarea))).child(link); };
     const field = (f) => {
       if (f.collapsible && f.label) { const key = f.id ?? f.label; return fold(key, f.label, field({ ...f, collapsible: false, label: undefined, required: false }), this.acc[key] ?? !f.collapsed); }
+      if (f.note && this.nt[f.id]) return v_flex().gap(5).child(field({ ...f, note: false })).child(noteBox(f));
       const inside = () => f.fields.filter((c) => this.shown(c, vals));
       if (f.kind === "row") { const kids = inside(); // side by side while each gets 110px, else stacked
         return fit(f._k, undefined, "left", (w) => (w / Math.max(1, kids.length) < 110 ? v_flex() : h_flex().items_start()).w(w).gap(12).children(kids.map((c) => (w / Math.max(1, kids.length) < 110 ? div().w_full() : div().flex_1().min_w(0)).child(field(c))))); }
@@ -505,11 +539,11 @@ export default class Sidecard extends View {
             .child(ProgressIndicator.new().h(6).rounded(R.full).bg(TONE[f.tone] ?? (pct >= 1 ? TONE.success : t.accent)).w(`${Math.round(pct * 100)}%`).transition("width", { duration: 300, easing: "ease-out" }))))
           .when(Boolean(f.text), (x) => x.child(sub(f.text))); }
         case "checkbox": if (f.style === "switch") { const on = Boolean(this.val[f.id]); // Switch is headless: the pill and the sliding thumb are drawn here
-          return h_flex().gap(10).items_center().child(Switch.new(`f-${f.id}`).accessibility_label(String(f.label ?? f.id)).checked(on).on_change((v, cx) => { this.val[f.id] = v; cx.notify(); })
+          return h_flex().h(24).gap(10).items_center().child(Switch.new(`f-${f.id}`).accessibility_label(String(f.label ?? f.id)).checked(on).on_change((v, cx) => { this.val[f.id] = v; cx.notify(); })
             .relative().flex_none().w(36).h(20).rounded(R.full).bg(on ? t.accent : t.border).border_1().border_color(on ? t.accent : t.border).focus(ring).cursor_pointer()
             .child(div().absolute().top(1).left(on ? 18 : 2).w(16).h(16).rounded(R.full).bg("#ffffff").transition("left", FADE))).child(label); }
           return (Checkbox.new(`f-${f.id}`).accessibility_label(String(f.label ?? f.id)).checked(Boolean(this.val[f.id])).on_change((v, cx) => { this.val[f.id] = v; cx.notify(); })
-            .flex().gap(8).items_center().justify_start().ml(-5).px(4).py(2).rounded(5).border_1().border_color(t.background).focus(ring).cursor_pointer().child(dot(this.val[f.id], true)).child(label));
+            .flex().h(24).gap(8).items_center().justify_start().ml(-5).px(4).rounded(5).border_1().border_color(t.background).focus(ring).cursor_pointer().child(dot(this.val[f.id], true)).child(label));
         case "text": return wrap(box(this.text[f.id], Input));
         case "number": return wrap(box(this.text[f.id], Input), ...(f.min != null || f.max != null ? [sub(`${f.min ?? "…"} to ${f.max ?? "…"}`)] : []));
         case "textarea": return wrap(box(this.text[f.id], Textarea));
@@ -561,14 +595,16 @@ export default class Sidecard extends View {
     const pages = s?.pages, pg = pages ? pages[Math.min(this.page, pages.length - 1)] : null;
     const fields = s ? (pg ? pg.fields : s.fields).filter((f) => this.shown(f, vals)) : []; // top level; containers filter their own
     const last = !pages || this.page >= pages.length - 1;
-    const acts = s ? (s.actions ?? (this.show || (s.live && !allFields(s).some((f) => !DISPLAY.has(f.kind))) ? [] : ACTIONS)) : [];
+    const to = this.past && agents().find((a) => a.address === this.terminal); // a past card goes to the agent it was reopened beside; without one it can only be read
+    const acts = s ? this.past ? (!to ? [] : this.past === "show" && s.actions?.length ? s.actions : [{ id: "send", label: `Send to ${to.app ?? "the agent"} in ${to.space_name}` }]) : (s.actions ?? (this.show || (s.live && !allFields(s).some((f) => !DISPLAY.has(f.kind))) ? [] : ACTIONS)) : [];
+    const when = this.past && `${this.cardId.slice(0, 4)}-${this.cardId.slice(4, 6)}-${this.cardId.slice(6, 8)}${this.past === "ask" && !this.answered ? " · never answered" : ""}${to ? "" : " · read only, no agent here"}`;
     return v_flex().id("sidecard").font_family("Noto Sans").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(14).items_center().border_b(1).border_color(t.border)
         .gap(SP.sm).child(div().w(8).h(8).flex_none().rounded(R.full).bg(TONE.info))
         .child(div().flex_1().min_w(0).truncate().font_semibold().child(s?.title ?? "Sidecard"))
         .child(h_flex().flex_none().max_w("60%").gap(5).items_center().text_size(11).text_color(t.dim)
-          .when(!this.done && (this.show || s?.live), (x) => x.child(div().w(6).h(6).rounded(R.full).bg(TONE.success)))
-          .child(div().min_w(0).truncate().child(this.done || this.note || (this.show || s?.live ? "live" : pages ? `${this.page + 1} / ${pages.length}` : "")))))
+          .when(!this.done && (this.show || s?.live), (x) => x.when(!this.past, (y) => y.child(div().w(6).h(6).rounded(R.full).bg(TONE.success))))
+          .child(div().min_w(0).truncate().child(this.done || this.note || when || (this.show || s?.live ? "live" : pages ? `${this.page + 1} / ${pages.length}` : "")))))
       .when(Boolean(pages), (x) => x.child(Tabs.new("pages").flex_none().px(SP.md).border_b(1).border_color(t.border).child(h_flex().gap(SP.xs).flex_wrap().children(pages.map((p, i) => { const on = i === this.page;
         return Tab.new(`tab-${i}`).selected(on).px(SP.md).py(SP.sm).text_size(12).cursor_pointer().border_b(2).border_color(on ? t.accent : t.background).text_color(on ? t.foreground : t.dim)
           .when(on, (y) => y.font_semibold()).hover((y) => y.text_color(t.foreground)).on_click((_e, cx) => { this.page = i; this.dd = null; cx.notify(); }).child(p.title ?? `Page ${i + 1}`); })))))
@@ -576,6 +612,7 @@ export default class Sidecard extends View {
         .when(Boolean(s?.description) && (!pages || this.page === 0), (x) => x.child(div().text_size(13).whitespace_normal().child(md(s.description, t.muted))))
         .when(!s && !this.err, (x) => x.child(div().text_color(t.dim).child("Loading…")))
         .children(fields.map(field))))
+      .when(checking(), (x) => x.child(renderHistory(this.hist, t)))
       .when(Boolean(this.err), (x) => x.child(div().flex_none().px(14).py(8).bg(tint(TONE.danger, "22")).border_t(1).border_color(TONE.danger).text_size(12).text_color(t.foreground).whitespace_normal().child(`⚠ ${this.err}`)))
       .when(bad.length > 0 && !this.done, (x) => x.child(div().flex_none().px(14).py(8).bg(tint(TONE.danger, "22")).border_t(1).border_color(TONE.danger).text_size(12).whitespace_normal()
         .child(`⚠ ${bad.length === 1 ? "One answer needs" : `${bad.length} answers need`} fixing: ${allFields(s).filter((f) => errs[f.id]).map((f) => f.label ?? f.id).join(", ")}`)))
