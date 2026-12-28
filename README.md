@@ -170,10 +170,6 @@ sidecard/
 - History is plain text on your disk, readable by any program running as you.
 - `main.js` changes reload every open copy of the mod, including a pane someone is filling in; a form's answers come back from its draft.
 
-## Provenance
-
-README structured after the [skill-forge](https://github.com/cheahhl814/skill-forge) README standard (tool profile). Not built with skill-forge — this is a Herdr mod, not an agent skill built by that pipeline; the skill at [`skill/SKILL.md`](skill/SKILL.md) is hand-written.
-
 ## License
 
 Released under the MIT License — see the license file in this repository for details.
