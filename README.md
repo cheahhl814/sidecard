@@ -31,10 +31,10 @@ This is an **agent-facing tool**, not a user-facing library. The recommended ins
 **Option A — give your agent this prompt (recommended):**
 
 ```text
-Install the sidecard mod from this repository: clone it, run ./install.sh,
-and confirm `herdr-app check` passes. Then read skill/SKILL.md to learn
-when to choose sidecard over your built-in ask-user prompt.
+Read ~/.config/herdr-app/AGENTS.md, then add this mod: https://github.com/cheahhl814/sidecard
 ```
+
+Your agent follows [`RECIPE.md`](RECIPE.md), which lists what the mod runs, reads and stores, then runs `./install.sh`. Copying `mods/sidecard/` alone is not enough: the mod needs the `sidecard` command.
 
 **Option B — manual install:**
 
@@ -145,6 +145,8 @@ sidecard/
 ├── examples/           # Ready-to-run specs (basic, tour, show, decide, charts, live, review, …)
 ├── docs/img/           # Screenshots for this README (sample data)
 ├── test_sidecard.py      # Spec validation check (also test_logic.mjs, test_safe.mjs)
+├── RECIPE.md           # Brief for agents: install steps, and how to rebuild the mod (herdr.dev gallery format)
+├── preview.png         # Picture for the gallery
 ├── install.sh          # Deploys mod + CLI + skill, runs herdr-app check
 └── README.md           # This file
 ```
