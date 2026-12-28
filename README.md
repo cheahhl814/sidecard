@@ -23,7 +23,6 @@ agent -> sidecard ask spec.json -> Herdr mod pane (pages, calendar, rating, char
 - [Repository layout](#-repository-layout)
 - [Hard guarantees](#-hard-guarantees)
 - [Known limits](#-known-limits)
-- [Provenance](#provenance)
 
 ## 🚀 Installation
 
