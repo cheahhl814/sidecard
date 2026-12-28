@@ -40,7 +40,7 @@ when to choose sidecard over your built-in ask-user prompt.
 **Option B — manual install:**
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/cheahhl814/sidecard.git
 cd sidecard
 ./install.sh
 ```
